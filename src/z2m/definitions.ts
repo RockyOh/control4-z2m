@@ -17,6 +17,8 @@ import {
     COUNTER_GESTURES,
     DEFAULT_TAP_WINDOW_MS,
     DIM1Z_TV_PARAMS,
+    ESSENTIAL_BEHAVIOURS,
+    ESSENTIAL_HALVES,
     FAN_BUTTONS,
     type Family,
     GENERIC_MODEL,
@@ -423,6 +425,32 @@ function behaviours(): Expose[] {
 }
 const BEHAVIOUR_KEYS = PADDLE_HALVES.map((h) => `${h.half}_button_behaviour`);
 
+/** An Essential button's behaviour: the four Control4's driver offers (no momentary). */
+function essentialBehaviours(): Expose[] {
+    return ESSENTIAL_HALVES.map((h) =>
+        e
+            .enum(`${h.half}_button_behaviour`, ea.STATE_SET, [...ESSENTIAL_BEHAVIOURS])
+            .withLabel(`${h.half === "top" ? "Top" : "Bottom"} button behaviour`)
+            .withDescription(
+                `What the ${h.half} button does to the load when pressed: load_on, load_off, toggle or event_only (only sends its taps). Factory: ${h.factory}`,
+            )
+            .withCategory("config"),
+    );
+}
+
+/** What an Essential device tells about itself (no TX power or fault read on this line). */
+function essentialHealth(): Expose[] {
+    return [
+        e
+            .text("reset_reason", ea.STATE)
+            .withLabel("Reset reason")
+            .withDescription("Why the device last restarted (c4.sy.ri; EmberZNet's code in brackets)")
+            .withCategory("diagnostic"),
+        e.text("firmware_version", ea.STATE).withLabel("Firmware version").withDescription("c4.sy.fwv").withCategory("diagnostic"),
+        e.text("bootloader_version", ea.STATE).withLabel("Bootloader version").withDescription("c4.sy.blv").withCategory("diagnostic"),
+    ];
+}
+
 /** The two LEDs of an APD120 / SW120277 (slots 01 and 04), by the DIM1-Z's key names. */
 function paddleLeds(): Expose[] {
     const out: Expose[] = [];
@@ -669,6 +697,31 @@ const FAMILIES: Record<Family, FamilyDef> = {
     rosw120: {
         exposes: [e.switch().withDescription("The switched outlet"), actions(["button_1"], [...TAP_GESTURES, ...COUNTER_GESTURES])],
         keys: ["state"],
+        options: [tapWindowOption()],
+    },
+    vsw120277: {
+        exposes: [
+            e.switch(),
+            actions(["top", "bottom"], [...TAP_GESTURES, ...COUNTER_GESTURES]),
+            ...essentialBehaviours(),
+            ...multiclickTimes(),
+            ...essentialHealth(),
+        ],
+        keys: ["state", ...BEHAVIOUR_KEYS, ...MULTICLICK_KEYS],
+        options: [tapWindowOption()],
+    },
+    vfpd120: {
+        exposes: [
+            e.light_brightness(),
+            actions(["top", "bottom"], [...TAP_GESTURES, ...COUNTER_GESTURES]),
+            ...transitions(),
+            ...tvParams(APD120_TV_PARAMS),
+            ...essentialBehaviours(),
+            ...multiclickTimes(),
+            ...essentialHealth(),
+        ],
+        keys: [...LIGHT_KEYS, "on_transition", "off_transition", ...RAMP_KEYS, ...APD120_TV_PARAMS.map((p) => p.key), ...BEHAVIOUR_KEYS, ...MULTICLICK_KEYS],
+        grouped: [LIGHT_KEYS],
         options: [tapWindowOption()],
     },
     kc120277: {

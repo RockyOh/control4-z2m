@@ -60,6 +60,8 @@ export type Family =
     | "kp6"
     | "outlet_dimmer"
     | "rosw120"
+    | "vsw120277"
+    | "vfpd120"
     | "z2io"
     | "sr250"
     | "sr260";
@@ -102,6 +104,9 @@ export const MODELS: ModelInfo[] = [
     {family: "outlet_dimmer", model: "LOZ-5D1-W", aliases: ["loz-5d1-w", "LOZ-5D1-W"], description: "Dual dimmable outlet (untested)"},
     // Checks in as c4:control4_light:C4-V-ROSW120 (bharat's converter, fw 1.1.59); untested here.
     {family: "rosw120", model: "C4-V-ROSW120", aliases: ["C4-V-ROSW120"], description: "Receptacle outlet switch (untested)"},
+    // The "Essential" line: their own board, not the Gen3 one (src/devices/essential.ts). Tested on hardware 2026-12-04.
+    {family: "vsw120277", model: "C4-V-SW120277", aliases: ["C4-V-SW120277"], description: "Essential on/off switch"},
+    {family: "vfpd120", model: "C4-V-FPD120", aliases: ["C4-V-FPD120"], description: "Essential forward phase dimmer"},
     {
         family: "kc120277",
         model: "C4-KC120277",
@@ -613,6 +618,15 @@ export const PADDLE_HALVES = [
     {half: "bottom", wire: 0x05, slot: 0x04, factory: "load_off"},
 ] as const satisfies readonly {half: string; wire: number; slot: number; factory: ButtonBehaviour}[];
 export type PaddleHalf = (typeof PADDLE_HALVES)[number]["half"];
+
+/** The Essential C4-V devices' buttons: wire 00 the top, 01 the bottom, and Control4's factory behaviours. */
+export const ESSENTIAL_HALVES = [
+    {half: "top", wire: 0x00, factory: "load_on"},
+    {half: "bottom", wire: 0x01, factory: "load_off"},
+] as const satisfies readonly {half: string; wire: number; factory: ButtonBehaviour}[];
+
+/** The behaviours Control4's driver offers for an Essential button (no momentary). */
+export const ESSENTIAL_BEHAVIOURS: ButtonBehaviour[] = ["load_on", "load_off", "toggle", "event_only"];
 
 /** Radio TX power (`c4.sy.zpw`, signed dBm): the range a Set takes. Control4 provisions 0 dBm. */
 export const TX_POWER_MIN = -8;

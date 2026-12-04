@@ -662,7 +662,10 @@ export class DimmerLoad {
     readonly tv: TvParams;
     readonly load: LoadControl;
 
-    constructor(private readonly dev: Gen3Device) {
+    constructor(
+        private readonly dev: C4Device,
+        options: {zclLevelPercent?: boolean} = {},
+    ) {
         this.hold = new FadeHold(dev, APD_FADE_SETTLE, {
             apply: (level) => this.applyLevel(level),
             stoppedShort: (held) => this.applyLevel(held),
@@ -677,6 +680,7 @@ export class DimmerLoad {
             liveLevel: () => this.hold.current(),
             // A turn-on from off with a cold start set keeps the cold start (as on the DIM1-Z).
             fadeAllowed: (level) => level <= 0 || dev.isOn() || this.tv.value("cold_start_level") <= 0,
+            zclLevelPercent: options.zclLevelPercent,
         });
     }
 
@@ -729,7 +733,12 @@ export class DimmerLoad {
      * level, published as the light's state. False when it carried none.
      */
     onLightState(fields: string[]): boolean {
-        const pct = parseHex(fields[2]);
+        return this.onLevelPct(fields[2]);
+    }
+
+    /** A level report in percent (hex): `c4.dmx.ls` field 2, or the Essential dimmer's `c4.dmx.tc 00 <level %>`. */
+    onLevelPct(hex: string | undefined): boolean {
+        const pct = parseHex(hex);
         if (pct === undefined) return false;
         const level = this.hold.report(pctToBrightness(pct));
         if (level !== undefined) this.applyLevel(level);

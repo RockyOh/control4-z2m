@@ -47,6 +47,11 @@ export class LoadControl {
              * turned on with the level command, which keeps it.
              */
             fadeAllowed?: (level: number) => boolean;
+            /**
+             * The device reads a ZCL level as a percent (0-100), not 0-254: the Essential
+             * C4-V-FPD120 (level 30 -> 30 %). Levels are converted as they go out.
+             */
+            zclLevelPercent?: boolean;
         } = {},
     ) {}
 
@@ -85,7 +90,8 @@ export class LoadControl {
     async moveTo(level: number, transitionSeconds: number): Promise<void> {
         const dev = this.dev;
         const tenths = Math.round(transitionSeconds * 10);
-        dev.log.debug(`Control4 ${dev.name} -> ZCL move_to_level_with_on_off level=${level} transition=${tenths / 10}s`);
+        const wire = this.options.zclLevelPercent ? zclPercent(level) : level;
+        dev.log.debug(`Control4 ${dev.name} -> ZCL move_to_level_with_on_off level=${wire} transition=${tenths / 10}s`);
         this.options.onMove?.(tenths / 10, level);
         try {
             await dev.ctx.link.sendWithRecovery(
@@ -96,7 +102,7 @@ export class LoadControl {
                         cluster: CLUSTER_LEVEL,
                         srcEp: 1,
                         dstEp: 1,
-                        data: moveToLevelWithOnOff(dev.nextTsn(), level, tenths),
+                        data: moveToLevelWithOnOff(dev.nextTsn(), wire, tenths),
                     }),
                 "level command",
             );
@@ -216,6 +222,12 @@ export class LoadControl {
         this.dev.saveSetting(key, seconds);
         return {[key]: seconds};
     }
+}
+
+/** A level (0-254) as the percent a percent-scale device takes: never 0 for a level above 0. */
+export function zclPercent(level: number): number {
+    if (level <= 0) return 0;
+    return Math.max(1, Math.min(100, Math.round((level * 100) / 254)));
 }
 
 /**
