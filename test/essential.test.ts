@@ -209,3 +209,40 @@ describe("Essential settings read", () => {
         }
     });
 });
+
+describe("Essential reads after a power cut", () => {
+    it("queues the reads it is missing when it is next heard from (no device announce)", async () => {
+        const r = new Rig();
+        try {
+            r.add(SW, "C4-V-SW120277");
+            r.start();
+            // Offline at start: every Get goes unanswered until the retries give up.
+            await tick(15 * 60_000);
+            const from = r.texts().length;
+            r.ascii(SW, "0tbe36 sa c4.dmx.tc 00 0064");
+            await tick(3_000);
+            expect(r.cmds(from)).toContain("c4.sy.ri");
+            // Heard again at once: nothing more is queued within the gap.
+            r.reply(SW, '"PWR HV "');
+            await tick(100);
+            const again = r.texts().length;
+            r.ascii(SW, "0tbe37 sa c4.dmx.tc 00 0000");
+            await tick(3_000);
+            expect(r.cmds(again).filter((c) => c === "c4.sy.ri")).toEqual([]);
+        } finally {
+            r.stop();
+        }
+    });
+
+    it("queues nothing for a device whose settings and reset reason are known", async () => {
+        rig.add(SW, "C4-V-SW120277");
+        settingsKnown(SW);
+        rig.store.set(SW, "reset_reason", "power on (PWR HV)");
+        rig.start();
+        await tick(5 * 60_000);
+        const from = rig.texts().length;
+        rig.ascii(SW, "0t0001 sa c4.dmx.tc 00 0064");
+        await tick(10_000);
+        expect(rig.cmds(from)).not.toContain("c4.sy.ri");
+    });
+});

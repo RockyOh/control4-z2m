@@ -14,14 +14,19 @@
  *   03 event only), `c4.dm.is` (the APD120's tv table), `c4.sy.fwv`, `c4.sy.ri`.
  * - The dimmer runs `0i c4.dm.rtl 00 <level %> <ms>` fades and acknowledges them.
  *
- * Tested on bench units and one installed dimmer (2026-12-04): taps, holds, ZCL on / off and
- * level, rtl fades, the settings Gets. Not yet tested: the settings writes (tap windows,
- * button behaviours, the tv table) and the single-colour LED, which this build leaves alone.
+ * Tested on hardware (2026-12-04: two dimmers on firmware 0.1.284 and 1.1.13, a switch on
+ * 1.1.13, under real loads): every tap, multi-tap and hold on both buttons, ZCL on / off and
+ * level, rtl fades, the settings Gets, button behaviour writes (event_only leaves the load
+ * alone and still sends the taps), and the min brightness slot (`c4.dm.tv 00 08`): a level
+ * of 1 % lights at the minimum (the device still reports 1 %); holding the bottom button
+ * dims through it to off. A power cut brings it back with no device announce.
+ * Not yet tested: the tap window writes, the other tv slots, and the single-colour LED,
+ * which this build leaves alone.
  */
 
 import {BMC_DEFAULTS, type ButtonBehaviour, ESSENTIAL_BEHAVIOURS, ESSENTIAL_HALVES, HA_PROFILE} from "../core/constants";
 import type {StateReadResult} from "../core/link";
-import {buildZclCommand, CLUSTER_ON_OFF, hex2, lastValue, parseHex} from "../core/protocol";
+import {buildZclCommand, CLUSTER_ON_OFF, hex2, lastValue, type ParsedFrame, parseHex} from "../core/protocol";
 import {type C4Device, type Payload, type SetMeta, toNumber} from "./base";
 import type {LoadControl, TvParams} from "./dimming";
 import {SETTINGS_READ_DELAY, SETTINGS_READ_KEY} from "./dm";
@@ -47,11 +52,38 @@ export const essentialBehaviourKey = (half: string) => `${half}_button_behaviour
 /** How long after a command or a tap the switch's on / off is read back, should its tc report be lost. */
 export const ESSENTIAL_READBACK_DELAY = 1_000;
 
+/**
+ * At most this often, a device heard from whose settings or reset reason were never read
+ * has those reads queued again. An Essential device back from a power cut sends no device
+ * announce (only its usual check-ins, tested 2026-12-04), so one that was offline when the
+ * extension started would otherwise not be read until the next restart.
+ */
+export const ESSENTIAL_REQUEUE_GAP = 10 * 60_000;
+
 export abstract class EssentialDevice extends DmxDevice {
     protected readonly buttons = ESSENTIAL_BUTTONS;
+    private lastRequeue = Number.NEGATIVE_INFINITY;
 
     private get settingsReadKey(): string {
         return `${this.ieee}:settings`;
+    }
+
+    /** It spoke on its own (an `sa` frame): queue the reads it is still missing (ESSENTIAL_REQUEUE_GAP). */
+    override handleAscii(frame: ParsedFrame): void {
+        if (frame.kind !== "reply" && frame.tokens[1] === "sa") this.noteHeard();
+        super.handleAscii(frame);
+    }
+
+    private noteHeard(): void {
+        if (this.stopped) return;
+        const needSettings = this.setting(SETTINGS_READ_KEY) === undefined;
+        const needHealth = this.setting(RESET_REASON_KEY) === undefined;
+        if (!needSettings && !needHealth) return;
+        const now = this.ctx.now();
+        if (now - this.lastRequeue < ESSENTIAL_REQUEUE_GAP) return;
+        this.lastRequeue = now;
+        if (needHealth) this.ctx.link.queueStateRead(this.ieee, this.stateReader(), 2_000);
+        if (needSettings) this.ctx.link.queueStateRead(this.settingsReadKey, () => this.readSettings(), 5_000);
     }
 
     override start(hotLoad = false): void {
