@@ -10,7 +10,7 @@
 import {type C4Device, type DeviceContext, type Payload, type SetMeta, UnsupportedKey} from "../devices/base";
 import {Dim1z, Fs1z, Outlet, SETTINGS_READ_KEY} from "../devices/dm";
 import {FAN_PROVISIONED_KEY, Fan} from "../devices/dmx";
-import {EssentialDimmer, EssentialSwitch} from "../devices/essential";
+import {EssentialDimmer, EssentialOutletDimmer, EssentialSwitch} from "../devices/essential";
 import {Apd120, Sw120277} from "../devices/gen3";
 import {Kd120} from "../devices/kd120";
 import {Kc120277, Keypad} from "../devices/keypad";
@@ -185,6 +185,8 @@ export function createDevice(ctx: DeviceContext, ieee: string, model: string, fa
             return new EssentialSwitch(ctx, ieee, model, family);
         case "vfpd120":
             return new EssentialDimmer(ctx, ieee, model, family);
+        case "vodim120":
+            return new EssentialOutletDimmer(ctx, ieee, model, family);
         case "kp2":
         case "kp3":
         case "kp6":

@@ -62,6 +62,7 @@ export type Family =
     | "rosw120"
     | "vsw120277"
     | "vfpd120"
+    | "vodim120"
     | "z2io"
     | "sr250"
     | "sr260";
@@ -107,6 +108,8 @@ export const MODELS: ModelInfo[] = [
     // The "Essential" line: their own board, not the Gen3 one (src/devices/essential.ts). Tested on hardware 2026-12-04.
     {family: "vsw120277", model: "C4-V-SW120277", aliases: ["C4-V-SW120277"], description: "Essential on/off switch"},
     {family: "vfpd120", model: "C4-V-FPD120", aliases: ["C4-V-FPD120"], description: "Essential forward phase dimmer"},
+    // Same board and Gets as the C4-V-FPD120, one button (read-only checks 2026-12-05).
+    {family: "vodim120", model: "C4-V-ODIM120", aliases: ["C4-V-ODIM120"], description: "Essential plug-in outlet dimmer"},
     {
         family: "kc120277",
         model: "C4-KC120277",
@@ -624,6 +627,14 @@ export const ESSENTIAL_HALVES = [
     {half: "top", wire: 0x00, factory: "load_on"},
     {half: "bottom", wire: 0x01, factory: "load_off"},
 ] as const satisfies readonly {half: string; wire: number; factory: ButtonBehaviour}[];
+
+/** The C4-V-ODIM120's one button: wire 00, toggle from the factory (read 2026-12-05), setting key `button_behaviour`. */
+export const ESSENTIAL_OUTLET_BUTTON = {name: "button_1", wire: 0x00, factory: "toggle", key: "button_behaviour"} as const satisfies {
+    name: string;
+    wire: number;
+    factory: ButtonBehaviour;
+    key: string;
+};
 
 /** The behaviours Control4's driver offers for an Essential button (no momentary). */
 export const ESSENTIAL_BEHAVIOURS: ButtonBehaviour[] = ["load_on", "load_off", "toggle", "event_only"];

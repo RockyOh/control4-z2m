@@ -1,6 +1,6 @@
 /**
- * The "Essential" C4-V line: the C4-V-SW120277 switch and the C4-V-FPD120 forward-phase
- * dimmer. They check in as `C4-V-SW120277` / `C4-V-FPD120` (firmware 1.1.x on the switch,
+ * The "Essential" C4-V line: the C4-V-SW120277 switch, the C4-V-FPD120 forward-phase
+ * dimmer and the C4-V-ODIM120 plug-in outlet dimmer. The wall devices check in as `C4-V-SW120277` / `C4-V-FPD120` (firmware 1.1.x on the switch,
  * 0.1.284 on the dimmer seen so far) and are not the Gen3 board of the APD120 / SW120277:
  *
  * - EP1 lists only Basic and Power Configuration, but ZCL On/Off and Level Control on EP1
@@ -22,9 +22,15 @@
  * dims through it to off. A power cut brings it back with no device announce.
  * Not yet tested: the tap window writes, the other tv slots, and the single-colour LED,
  * which this build leaves alone.
+ *
+ * The C4-V-ODIM120 plug-in outlet dimmer (one unit, firmware 1.1.13, read-only Gets
+ * 2026-12-05) answers the dimmer's Gets with the same values: `c4.dm.is` (the APD120 tv
+ * table), `c4.dmx.bmc 00-02`, `c4.dmx.led 00 ...`, `c4.sy.fwv/blv/ri`; no `pwr`, `amb`. It
+ * has one button: `c4.dmx.btn 00 01` reads 02 (toggle, Control4's single "Button Behavior").
+ * It runs as the dimmer with that one button (wire 00, assumed: not yet seen pressed).
  */
 
-import {BMC_DEFAULTS, type ButtonBehaviour, ESSENTIAL_BEHAVIOURS, ESSENTIAL_HALVES, HA_PROFILE} from "../core/constants";
+import {BMC_DEFAULTS, type ButtonBehaviour, ESSENTIAL_BEHAVIOURS, ESSENTIAL_HALVES, ESSENTIAL_OUTLET_BUTTON, HA_PROFILE} from "../core/constants";
 import type {StateReadResult} from "../core/link";
 import {buildZclCommand, CLUSTER_ON_OFF, hex2, lastValue, type ParsedFrame, parseHex} from "../core/protocol";
 import {type C4Device, type Payload, type SetMeta, toNumber} from "./base";
@@ -49,6 +55,25 @@ export const ESSENTIAL_BUTTONS: Record<number, string> = {0x00: "top", 0x01: "bo
 
 export const essentialBehaviourKey = (half: string) => `${half}_button_behaviour`;
 
+/** An Essential button with a behaviour: its name in actions, wire, factory behaviour and setting key. */
+export interface EssentialButton {
+    readonly name: string;
+    readonly wire: number;
+    readonly factory: ButtonBehaviour;
+    readonly key: string;
+}
+
+/** The wall devices' two buttons (top, bottom). */
+export const ESSENTIAL_PADDLE: readonly EssentialButton[] = ESSENTIAL_HALVES.map((h) => ({
+    name: h.half,
+    wire: h.wire,
+    factory: h.factory,
+    key: essentialBehaviourKey(h.half),
+}));
+
+/** The C4-V-ODIM120's one button. */
+export const ESSENTIAL_OUTLET_BUTTONS: readonly EssentialButton[] = [ESSENTIAL_OUTLET_BUTTON];
+
 /** How long after a command or a tap the switch's on / off is read back, should its tc report be lost. */
 export const ESSENTIAL_READBACK_DELAY = 1_000;
 
@@ -61,7 +86,9 @@ export const ESSENTIAL_READBACK_DELAY = 1_000;
 export const ESSENTIAL_REQUEUE_GAP = 10 * 60_000;
 
 export abstract class EssentialDevice extends DmxDevice {
-    protected readonly buttons = ESSENTIAL_BUTTONS;
+    protected readonly buttons: Record<number, string> = ESSENTIAL_BUTTONS;
+    /** The buttons that have a behaviour setting. */
+    protected readonly behaviourButtons: readonly EssentialButton[] = ESSENTIAL_PADDLE;
     private lastRequeue = Number.NEGATIVE_INFINITY;
 
     private get settingsReadKey(): string {
@@ -96,11 +123,11 @@ export abstract class EssentialDevice extends DmxDevice {
         super.stop();
     }
 
-    /** A half's button behaviour as last read or set (its factory behaviour until then). */
-    behaviour(half: "top" | "bottom"): ButtonBehaviour {
-        const h = ESSENTIAL_HALVES.find((x) => x.half === half);
-        const stored = this.setting<string>(essentialBehaviourKey(half));
-        return stored && (ESSENTIAL_BEHAVIOURS as string[]).includes(stored) ? (stored as ButtonBehaviour) : (h?.factory ?? "load_on");
+    /** A button's behaviour as last read or set (its factory behaviour until then). */
+    behaviour(name: string): ButtonBehaviour {
+        const b = this.behaviourButtons.find((x) => x.name === name);
+        const stored = b ? this.setting<string>(b.key) : undefined;
+        return stored && (ESSENTIAL_BEHAVIOURS as string[]).includes(stored) ? (stored as ButtonBehaviour) : (b?.factory ?? "load_on");
     }
 
     protected settingReads(): SettingRead[] {
@@ -111,7 +138,7 @@ export abstract class EssentialDevice extends DmxDevice {
                 return ms !== undefined && ms <= 0xffff ? {[`multiclick_time_${i + 1}`]: ms} : undefined;
             },
         }));
-        for (const h of ESSENTIAL_HALVES) reads.push(behaviourRead(this, h.wire, essentialBehaviourKey(h.half), `its ${h.half} button`));
+        for (const b of this.behaviourButtons) reads.push(behaviourRead(this, b.wire, b.key, `its ${b.name} button`));
         reads.push(
             {prop: "c4.sy.fwv", parse: (v) => (textValue(v) ? {[FIRMWARE_VERSION_KEY]: textValue(v)} : undefined)},
             {prop: "c4.sy.blv", parse: (v) => (textValue(v) ? {[BOOTLOADER_VERSION_KEY]: textValue(v)} : undefined)},
@@ -171,11 +198,11 @@ export abstract class EssentialDevice extends DmxDevice {
             this.saveSetting(key, ms);
             return {[key]: ms};
         }
-        const h = ESSENTIAL_HALVES.find((x) => essentialBehaviourKey(x.half) === key);
-        if (h) {
+        const btn = this.behaviourButtons.find((x) => x.key === key);
+        if (btn) {
             const b = behaviourOf(value);
             if (!ESSENTIAL_BEHAVIOURS.includes(b)) throw new Error(`'${b}' is not a behaviour an Essential button has (${ESSENTIAL_BEHAVIOURS.join(", ")})`);
-            return writeBehaviour(this, h.wire, key, b);
+            return writeBehaviour(this, btn.wire, key, b);
         }
         return super.setValue(key, value, meta);
     }
@@ -185,7 +212,7 @@ export abstract class EssentialDevice extends DmxDevice {
         BMC_DEFAULTS.forEach((def, i) => {
             out[`multiclick_time_${i + 1}`] = this.setting<number>(`multiclick_time_${i + 1}`, def);
         });
-        for (const h of ESSENTIAL_HALVES) out[essentialBehaviourKey(h.half)] = this.behaviour(h.half);
+        for (const b of this.behaviourButtons) out[b.key] = this.behaviour(b.name);
         for (const k of [RESET_REASON_KEY, FIRMWARE_VERSION_KEY, BOOTLOADER_VERSION_KEY]) out[k] = this.setting<string>(k) ?? null;
         return out;
     }
@@ -318,4 +345,14 @@ export class EssentialDimmer extends EssentialDevice {
         const {dimming_phase: _phase, ...dimmer} = this.dimmer.initialState();
         return {...super.initialState(), ...dimmer};
     }
+}
+
+// ---------------------------------------------------------------------------
+// C4-V-ODIM120
+// ---------------------------------------------------------------------------
+
+/** The plug-in outlet dimmer: the Essential dimmer with one button (`button_1`, wire 00). */
+export class EssentialOutletDimmer extends EssentialDimmer {
+    protected override readonly buttons: Record<number, string> = {[ESSENTIAL_OUTLET_BUTTON.wire]: ESSENTIAL_OUTLET_BUTTON.name};
+    protected override readonly behaviourButtons: readonly EssentialButton[] = ESSENTIAL_OUTLET_BUTTONS;
 }

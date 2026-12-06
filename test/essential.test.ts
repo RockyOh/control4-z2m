@@ -1,19 +1,21 @@
 /**
- * The Essential C4-V-SW120277 switch and C4-V-FPD120 dimmer. The frames are the ones two
- * bench units and an installed dimmer sent (2026-12-04).
+ * The Essential C4-V-SW120277 switch, C4-V-FPD120 dimmer and C4-V-ODIM120 outlet dimmer.
+ * The frames are the ones two bench units and an installed dimmer sent (2026-12-04); the
+ * outlet dimmer's Get answers are the ones a unit gave (2026-12-05).
  */
 
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 
 import {GENERIC_MODEL, HA_PROFILE} from "../src/core/constants";
 import {SETTINGS_READ_DELAY, SETTINGS_READ_KEY} from "../src/devices/dm";
-import {ESSENTIAL_READBACK_DELAY, EssentialDimmer, EssentialSwitch} from "../src/devices/essential";
+import {ESSENTIAL_READBACK_DELAY, EssentialDimmer, EssentialOutletDimmer, EssentialSwitch} from "../src/devices/essential";
 import {buildDefinitions} from "../src/z2m/definitions";
 import {Rig, tick} from "./rig";
 
 let rig: Rig;
 const SW = "0x000fff00000000f1";
 const DIM = "0x000fff00000000f2";
+const ODIM = "0x000fff00000000f3";
 
 beforeEach(() => {
     vi.useFakeTimers();
@@ -35,6 +37,7 @@ describe("Essential models", () => {
     it.each([
         ["C4-V-SW120277", EssentialSwitch, "vsw120277"],
         ["C4-V-FPD120", EssentialDimmer, "vfpd120"],
+        ["C4-V-ODIM120", EssentialOutletDimmer, "vodim120"],
     ])("adopts a %s from its check-in", async (model, cls, family) => {
         rig.add(SW, GENERIC_MODEL);
         rig.start();
@@ -161,6 +164,56 @@ describe("C4-V-FPD120", () => {
     });
 });
 
+describe("C4-V-ODIM120", () => {
+    beforeEach(() => {
+        rig.add(ODIM, "C4-V-ODIM120");
+        settingsKnown(ODIM);
+        rig.start();
+    });
+
+    it("names its one button (wire 00) button_1, with every gesture", () => {
+        for (const f of ["sa c4.dmx.bp 00", "sa c4.dmx.sc 00", "sa c4.dmx.cc 00 01"]) rig.ascii(ODIM, `0t0001 ${f}`);
+        for (const f of ["sa c4.dmx.bp 00", "sa c4.dmx.hc 00", "sa c4.dmx.he 00"]) rig.ascii(ODIM, `0t0002 ${f}`);
+        expect(rig.actions(ODIM)).toEqual(
+            expect.arrayContaining(["button_1_press", "button_1_release", "button_1_single", "button_1_hold", "button_1_hold_release"]),
+        );
+        expect(rig.actions(ODIM).some((a: string) => a.startsWith("top_"))).toBe(false);
+    });
+
+    it("dims as the C4-V-FPD120: level from c4.dmx.tc, ZCL level in percent", async () => {
+        rig.ascii(ODIM, "0tf6f6 sa c4.dmx.tc 00 0049");
+        expect(rig.last(ODIM).state).toBe("ON");
+        rig.ascii(ODIM, "0tf701 sa c4.dmx.tc 00 0000");
+        expect(rig.last(ODIM).state).toBe("OFF");
+        const from = rig.transport.sent.length;
+        const p = set(ODIM, "brightness", 76, {state: "ON", brightness: 76});
+        await tick(100);
+        await p;
+        expect(zclSent(from)[0]?.frame.data[3]).toBe(30);
+    });
+
+    it("has one button_behaviour (toggle from the factory), written on wire 00", async () => {
+        expect(rig.runtime.get(ODIM)?.initialState()).toMatchObject({button_behaviour: "toggle"});
+        const from = rig.texts().length;
+        const p = set(ODIM, "button_behaviour", "event_only");
+        await tick(50);
+        expect(await p).toEqual({button_behaviour: "event_only"});
+        expect(rig.cmds(from)).toContain("c4.dmx.btn 00 01 03");
+        await expect(set(ODIM, "top_button_behaviour", "load_on")).rejects.toThrow();
+    });
+
+    it("has a light, button_1 actions and one behaviour, no top / bottom", () => {
+        const d = def("C4-V-ODIM120");
+        expect(d.zigbeeModel).toEqual(["C4-V-ODIM120"]);
+        expect(d.exposes.map((x: {type: string}) => x.type)).toContain("light");
+        const props = d.exposes.map((x: {property?: string; name?: string}) => x.property ?? x.name);
+        expect(props).toEqual(expect.arrayContaining(["button_behaviour", "min_brightness", "on_transition", "multiclick_time_1", "firmware_version"]));
+        expect(props).not.toContain("top_button_behaviour");
+        expect(props).not.toContain("bottom_button_behaviour");
+        expect(props).not.toContain("power");
+    });
+});
+
 describe("Essential settings read", () => {
     it("reads the dimmer's tv table, tap windows, behaviours and versions once", async () => {
         const r = new Rig();
@@ -204,6 +257,41 @@ describe("Essential settings read", () => {
                 firmware_version: "0.1.284",
             });
             expect(r.store.get(DIM, SETTINGS_READ_KEY)).toBeTypeOf("number");
+        } finally {
+            r.stop();
+        }
+    });
+
+    it("reads the outlet dimmer's one button behaviour, not a bottom one", async () => {
+        const r = new Rig();
+        try {
+            r.add(ODIM, "C4-V-ODIM120");
+            r.start();
+            await tick(SETTINGS_READ_DELAY + 100);
+            // What the unit answered (2026-12-05, read-only Gets).
+            const answers: Record<string, string> = {
+                "c4.dm.is": "49 64 02ee 07d0 1388 1388 64 01 00 00 0000",
+                "c4.dmx.bmc 00": "01a1",
+                "c4.dmx.bmc 01": "03e8",
+                "c4.dmx.bmc 02": "0683",
+                "c4.dmx.btn 00 01": "02",
+                "c4.sy.fwv": "1.1.13",
+                "c4.sy.blv": "1.8.5",
+            };
+            for (let i = 0; i < 20; i++) {
+                const get = [...r.texts()].reverse().find((t) => t.startsWith("0g"));
+                const prop = get?.replace(/^0g[0-9a-f]{4} /, "") ?? "";
+                const value = answers[prop];
+                if (value !== undefined) {
+                    r.reply(ODIM, value, prop.split(" ")[0]);
+                    delete answers[prop];
+                } else if (prop === "c4.sy.ri") r.reply(ODIM, '"PWR HV "');
+                await tick(200);
+                if (!Object.keys(answers).length) break;
+            }
+            expect(answers).toEqual({});
+            expect(r.texts().some((t) => t.includes("c4.dmx.btn 01 01"))).toBe(false);
+            expect(r.last(ODIM)).toMatchObject({button_behaviour: "toggle", firmware_version: "1.1.13", multiclick_time_1: 417});
         } finally {
             r.stop();
         }

@@ -19,6 +19,7 @@ import {
     DIM1Z_TV_PARAMS,
     ESSENTIAL_BEHAVIOURS,
     ESSENTIAL_HALVES,
+    ESSENTIAL_OUTLET_BUTTON,
     FAN_BUTTONS,
     type Family,
     GENERIC_MODEL,
@@ -438,6 +439,18 @@ function essentialBehaviours(): Expose[] {
     );
 }
 
+/** The C4-V-ODIM120's one button behaviour (Control4's single "Button Behavior"). */
+function outletBehaviour(): Expose {
+    const b = ESSENTIAL_OUTLET_BUTTON;
+    return e
+        .enum(b.key, ea.STATE_SET, [...ESSENTIAL_BEHAVIOURS])
+        .withLabel("Button behaviour")
+        .withDescription(
+            `What the button does to the outlet when pressed: load_on, load_off, toggle or event_only (only sends its taps). Factory: ${b.factory}`,
+        )
+        .withCategory("config");
+}
+
 /** What an Essential device tells about itself (no TX power or fault read on this line). */
 function essentialHealth(): Expose[] {
     return [
@@ -721,6 +734,28 @@ const FAMILIES: Record<Family, FamilyDef> = {
             ...essentialHealth(),
         ],
         keys: [...LIGHT_KEYS, "on_transition", "off_transition", ...RAMP_KEYS, ...APD120_TV_PARAMS.map((p) => p.key), ...BEHAVIOUR_KEYS, ...MULTICLICK_KEYS],
+        grouped: [LIGHT_KEYS],
+        options: [tapWindowOption()],
+    },
+    vodim120: {
+        exposes: [
+            e.light_brightness().withDescription("The dimmed outlet"),
+            actions([ESSENTIAL_OUTLET_BUTTON.name], [...TAP_GESTURES, ...COUNTER_GESTURES]),
+            ...transitions(),
+            ...tvParams(APD120_TV_PARAMS),
+            outletBehaviour(),
+            ...multiclickTimes(),
+            ...essentialHealth(),
+        ],
+        keys: [
+            ...LIGHT_KEYS,
+            "on_transition",
+            "off_transition",
+            ...RAMP_KEYS,
+            ...APD120_TV_PARAMS.map((p) => p.key),
+            ESSENTIAL_OUTLET_BUTTON.key,
+            ...MULTICLICK_KEYS,
+        ],
         grouped: [LIGHT_KEYS],
         options: [tapWindowOption()],
     },
