@@ -277,8 +277,15 @@ export const FAN_BUTTONS: Record<number, string> = {
 /** DIM1-Z / FS1-Z (c4.dm.*): 0x00 top, 0x01 bottom. */
 export const DM_BUTTONS: Record<number, string> = {0x00: "button_1", 0x01: "button_2"};
 
-/** LOZ-5S1-W: the button id is the outlet index. */
+/** LOZ-5D1-W: the button id is the outlet index. */
 export const OUTLET_BUTTONS: Record<number, string> = {0x00: "outlet_1", 0x01: "outlet_2"};
+
+/**
+ * LOZ-5S1-W: the button id is the device's outlet index, and index 0 is the outlet
+ * labelled 2 on the faceplate (seen 2026-12-06: switching index 0 lit LED 2 and powered
+ * outlet 2). Named by the label, so outlet_1 / l1 is the outlet marked 1.
+ */
+export const SWITCHED_OUTLET_BUTTONS: Record<number, string> = {0x00: "outlet_2", 0x01: "outlet_1"};
 
 /**
  * The button ids a KP-generation keypad sends, top to bottom. The KP2-Z's two are 00

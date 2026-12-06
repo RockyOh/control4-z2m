@@ -197,7 +197,7 @@ describe("Control4 bundles inside Zigbee2MQTT", () => {
         await vi.advanceTimersByTimeAsync(300);
         const texts = sent.slice(before).map((s) => s.text.trim().replace(/^0s[0-9a-f]{4} /, ""));
         expect(texts).toContain("c4.dmx.fsc 00 03");
-        expect(texts).toContain("c4.dm.tv 01 00 64");
+        expect(texts).toContain("c4.dm.tv 00 00 64"); // l2 = the outlet labelled 2 = device index 00
         expect(JSON.parse(published(`zigbee2mqtt/${id("loz-5s1-w")}`).at(-1) as string)).toMatchObject({state_l2: "ON"});
         expect(JSON.parse(published(`zigbee2mqtt/${id("C4-4SF120")}`).at(-1) as string)).toMatchObject({state: "ON", speed: 3});
     });

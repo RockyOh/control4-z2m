@@ -775,21 +775,29 @@ describe("C4-FS1-Z", () => {
 });
 
 describe("LOZ-5S1-W", () => {
-    it("tracks both outlets from c4.dm.tc", () => {
+    // The device's outlet index 0 is the outlet labelled 2; l1 / l2 follow the labels.
+    it("tracks both outlets from c4.dm.tc, by label", () => {
         rig.ascii(OUT, "0t0001 sa c4.dm.tc 00 64");
         rig.ascii(OUT, "0t0002 sa c4.dm.tc 01 00");
-        expect(rig.last(OUT)).toMatchObject({state_l1: "ON", state_l2: "OFF"});
+        expect(rig.last(OUT)).toMatchObject({state_l1: "OFF", state_l2: "ON"});
     });
 
-    it("switches an outlet by endpoint", async () => {
-        const p = set(OUT, "state", "ON", {state: "ON"}, "l2");
+    it("switches outlet 1 (device index 01) for l1", async () => {
+        const p = set(OUT, "state", "ON", {state: "ON"}, "l1");
         await tick(50);
         expect(await p).toEqual({state: "ON"});
         expect(rig.cmds().at(-1)).toBe("c4.dm.tv 01 00 64");
     });
 
-    it("takes outlet 1 from the EP198 report", () => {
+    it("switches outlet 2 (device index 00) for l2", async () => {
+        const p = set(OUT, "state", "ON", {state: "ON"}, "l2");
+        await tick(50);
+        expect(await p).toEqual({state: "ON"});
+        expect(rig.cmds().at(-1)).toBe("c4.dm.tv 00 00 64");
+    });
+
+    it("takes device index 0 (outlet 2) from the EP198 report", () => {
         rig.outletReport(OUT, Buffer.from([0x00, 0x00, 0x20, 0x02]));
-        expect(rig.last(OUT).state_l1).toBe("ON");
+        expect(rig.last(OUT).state_l2).toBe("ON");
     });
 });

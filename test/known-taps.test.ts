@@ -199,7 +199,7 @@ describe("the fan and the outlet, c4.dmx devices like the KC120277", () => {
 
     it.each([
         [FAN, "03", "medium_low"],
-        [OUT, "01", "outlet_2"],
+        [OUT, "01", "outlet_1"], // device index 01 is the outlet labelled 1
     ])("%s publishes its button events exactly as a KC120277 does", async (ieee, wire, name) => {
         await contract(KC, "00");
         await contract(ieee, wire);

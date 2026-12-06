@@ -12,10 +12,10 @@ import {
     DIM1Z_TV_PARAMS,
     DM_BUTTONS,
     type Gesture,
-    OUTLET_BUTTONS,
     PALETTE_HEX,
     type PaletteName,
     REBOOT_KEY,
+    SWITCHED_OUTLET_BUTTONS,
 } from "../core/constants";
 import {LED_BRIGHTNESS_KEY, type LedSelect, LedWriter} from "../core/leds";
 import {type GetReply, isDeliveryFailure, type StateReadResult} from "../core/link";
@@ -553,13 +553,23 @@ export class Fs1z extends DmDevice {
 // LOZ-5S1-W dual switched outlet
 // ---------------------------------------------------------------------------
 
+/** LOZ-5D1-W: endpoint -> the device's outlet index (c4.dm.*). */
 export const OUTLET_ENDPOINTS: Record<string, number> = {l1: 0, l2: 1};
 
-export class Outlet extends DmxDevice {
-    protected readonly buttons = OUTLET_BUTTONS;
+/**
+ * LOZ-5S1-W: endpoint -> the device's outlet index. Swapped: index 0 is the outlet labelled
+ * 2 (SWITCHED_OUTLET_BUTTONS), so l1 / l2 match the faceplate labels.
+ */
+export const SWITCHED_OUTLET_ENDPOINTS: Record<string, number> = {l1: 1, l2: 0};
+const SWITCHED_OUTLET_BY_INDEX: Record<number, string> = {1: "l1", 0: "l2"};
 
+export class Outlet extends DmxDevice {
+    protected readonly buttons = SWITCHED_OUTLET_BUTTONS;
+
+    /** Publish the state of the device's outlet index `idx` under its labelled endpoint. */
     private publishOutlet(idx: number, on: boolean): void {
-        if (idx === 0 || idx === 1) this.publish({[`state_l${idx + 1}`]: on ? "ON" : "OFF"});
+        const ep = SWITCHED_OUTLET_BY_INDEX[idx];
+        if (ep) this.publish({[`state_${ep}`]: on ? "ON" : "OFF"});
     }
 
     protected override onAnnounce(ns: string, data: string[]): void {
@@ -576,6 +586,8 @@ export class Outlet extends DmxDevice {
         this.publishOutlet(id, count === 1);
     }
 
+    // The single-level reports (network level, EP198 on/off) are taken as the device's
+    // index 0, which is the outlet labelled 2.
     override onNetworkLevel(value: number): void {
         this.publishOutlet(0, value > 0);
     }
@@ -588,7 +600,7 @@ export class Outlet extends DmxDevice {
     override async setValue(key: string, value: unknown, meta: SetMeta): Promise<Payload | undefined> {
         if (key === "state") {
             const ep = meta.endpoint ?? "l1";
-            const idx = OUTLET_ENDPOINTS[ep];
+            const idx = SWITCHED_OUTLET_ENDPOINTS[ep];
             if (idx === undefined) throw new Error(`unknown outlet '${ep}'`);
             let s = String(value).toUpperCase();
             if (s === "TOGGLE") s = String(this.state()[`state_${ep}`] ?? "OFF").toUpperCase() === "ON" ? "OFF" : "ON";
