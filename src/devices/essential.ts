@@ -28,6 +28,13 @@
  * table), `c4.dmx.bmc 00-02`, `c4.dmx.led 00 ...`, `c4.sy.fwv/blv/ri`; no `pwr`, `amb`. It
  * has one button: `c4.dmx.btn 00 01` reads 02 (toggle, Control4's single "Button Behavior").
  * It runs as the dimmer with that one button (wire 00, assumed: not yet seen pressed).
+ *
+ * The C4-V-OOSW120 outdoor outlet switch (one unit, firmware 1.1.59, its join and the
+ * settings Gets 2026-12-07) is the switch's board with one button: `c4.dmx.bmc` (01a1),
+ * `c4.dmx.btn 00 01` 02 (toggle), `c4.dmx.led 00 01`, `c4.dm.is` (the tv table, unused on
+ * a switch); no `amb`. It reports its load as `c4.dmx.tc 00 0000` and taps as
+ * `c4.dmx.bp / sc / cc 00`. It runs as the switch with the ODIM120's one button
+ * (wire 00, assumed: not yet seen pressed).
  */
 
 import {BMC_DEFAULTS, type ButtonBehaviour, ESSENTIAL_BEHAVIOURS, ESSENTIAL_HALVES, ESSENTIAL_OUTLET_BUTTON, HA_PROFILE} from "../core/constants";
@@ -235,12 +242,12 @@ export class EssentialSwitch extends EssentialDevice {
         super.onAnnounce(ns, data);
     }
 
-    /** A tap on a half that switches one way: its state, should the tc report be lost; then a read back. */
+    /** A tap on a button that switches one way: its state, should the tc report be lost; then a read back. */
     protected override syncClick(id: number, count: number): void {
         if (count < 1) return;
-        const h = ESSENTIAL_HALVES.find((x) => x.wire === id);
-        if (!h) return;
-        const b = this.behaviour(h.half);
+        const btn = this.behaviourButtons.find((x) => x.wire === id);
+        if (!btn) return;
+        const b = this.behaviour(btn.name);
         if (b === "load_on") this.publish({state: "ON"});
         else if (b === "load_off") this.publish({state: "OFF"});
         if (b !== "event_only") this.readSoon();
@@ -353,6 +360,16 @@ export class EssentialDimmer extends EssentialDevice {
 
 /** The plug-in outlet dimmer: the Essential dimmer with one button (`button_1`, wire 00). */
 export class EssentialOutletDimmer extends EssentialDimmer {
+    protected override readonly buttons: Record<number, string> = {[ESSENTIAL_OUTLET_BUTTON.wire]: ESSENTIAL_OUTLET_BUTTON.name};
+    protected override readonly behaviourButtons: readonly EssentialButton[] = ESSENTIAL_OUTLET_BUTTONS;
+}
+
+// ---------------------------------------------------------------------------
+// C4-V-OOSW120
+// ---------------------------------------------------------------------------
+
+/** The outdoor outlet switch: the Essential switch with one button (`button_1`, wire 00). */
+export class EssentialOutletSwitch extends EssentialSwitch {
     protected override readonly buttons: Record<number, string> = {[ESSENTIAL_OUTLET_BUTTON.wire]: ESSENTIAL_OUTLET_BUTTON.name};
     protected override readonly behaviourButtons: readonly EssentialButton[] = ESSENTIAL_OUTLET_BUTTONS;
 }

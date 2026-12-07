@@ -1,5 +1,6 @@
 /**
- * The Essential C4-V-SW120277 switch, C4-V-FPD120 dimmer and C4-V-ODIM120 outlet dimmer.
+ * The Essential C4-V-SW120277 switch, C4-V-FPD120 dimmer, C4-V-ODIM120 outlet dimmer and
+ * C4-V-OOSW120 outdoor outlet switch (its join and Gets, 2026-12-07).
  * The frames are the ones two bench units and an installed dimmer sent (2026-12-04); the
  * outlet dimmer's Get answers are the ones a unit gave (2026-12-05).
  */
@@ -8,7 +9,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 
 import {GENERIC_MODEL, HA_PROFILE} from "../src/core/constants";
 import {SETTINGS_READ_DELAY, SETTINGS_READ_KEY} from "../src/devices/dm";
-import {ESSENTIAL_READBACK_DELAY, EssentialDimmer, EssentialOutletDimmer, EssentialSwitch} from "../src/devices/essential";
+import {ESSENTIAL_READBACK_DELAY, EssentialDimmer, EssentialOutletDimmer, EssentialOutletSwitch, EssentialSwitch} from "../src/devices/essential";
 import {buildDefinitions} from "../src/z2m/definitions";
 import {Rig, tick} from "./rig";
 
@@ -16,6 +17,7 @@ let rig: Rig;
 const SW = "0x000fff00000000f1";
 const DIM = "0x000fff00000000f2";
 const ODIM = "0x000fff00000000f3";
+const OOSW = "0x000fff00000000f4";
 
 beforeEach(() => {
     vi.useFakeTimers();
@@ -38,6 +40,7 @@ describe("Essential models", () => {
         ["C4-V-SW120277", EssentialSwitch, "vsw120277"],
         ["C4-V-FPD120", EssentialDimmer, "vfpd120"],
         ["C4-V-ODIM120", EssentialOutletDimmer, "vodim120"],
+        ["C4-V-OOSW120", EssentialOutletSwitch, "voosw120"],
     ])("adopts a %s from its check-in", async (model, cls, family) => {
         rig.add(SW, GENERIC_MODEL);
         rig.start();
@@ -332,5 +335,76 @@ describe("Essential reads after a power cut", () => {
         rig.ascii(SW, "0t0001 sa c4.dmx.tc 00 0064");
         await tick(10_000);
         expect(rig.cmds(from)).not.toContain("c4.sy.ri");
+    });
+});
+
+describe("C4-V-OOSW120", () => {
+    beforeEach(() => {
+        rig.add(OOSW, "C4-V-OOSW120");
+        settingsKnown(OOSW);
+        rig.zcl.set(OOSW, {genOnOff: {onOff: 0}});
+        rig.start();
+    });
+
+    it("names its one button (wire 00) button_1, with every gesture", () => {
+        for (const f of ["sa c4.dmx.bp 00", "sa c4.dmx.sc 00", "sa c4.dmx.cc 00 02"]) rig.ascii(OOSW, `0t0001 ${f}`);
+        for (const f of ["sa c4.dmx.bp 00", "sa c4.dmx.hc 00", "sa c4.dmx.he 00"]) rig.ascii(OOSW, `0t0002 ${f}`);
+        expect(rig.actions(OOSW)).toEqual(expect.arrayContaining(["button_1_press", "button_1_double", "button_1_hold", "button_1_hold_release"]));
+        expect(rig.actions(OOSW).some((a: string) => a.startsWith("top_"))).toBe(false);
+    });
+
+    it("takes its state from c4.dmx.tc (the join sent tc 00 0000)", () => {
+        rig.ascii(OOSW, "0t1e62 sa c4.dmx.tc 00 0064");
+        expect(rig.last(OOSW).state).toBe("ON");
+        rig.ascii(OOSW, "0t1e63 sa c4.dmx.tc 00 0000");
+        expect(rig.last(OOSW).state).toBe("OFF");
+    });
+
+    it("switches with ZCL On/Off on EP1 and reads its state back", async () => {
+        const from = rig.transport.sent.length;
+        const p = set(OOSW, "state", "ON");
+        await tick(50);
+        expect(await p).toEqual({state: "ON"});
+        expect(zclSent(from)[0]?.frame.cluster).toBe(0x0006);
+        expect(zclSent(from)[0]?.frame.data[2]).toBe(0x01);
+        await tick(ESSENTIAL_READBACK_DELAY + 100);
+        expect(rig.last(OOSW).state).toBe("OFF"); // the fake stayed off: the read back wins
+    });
+
+    it("reads its state back after a toggle tap (the factory behaviour)", async () => {
+        expect(rig.runtime.get(OOSW)?.initialState()).toMatchObject({button_behaviour: "toggle"});
+        const reads = rig.zclReads.length;
+        rig.ascii(OOSW, "0t0003 sa c4.dmx.cc 00 01");
+        await tick(ESSENTIAL_READBACK_DELAY + 100);
+        expect(rig.zclReads.length).toBe(reads + 1);
+    });
+
+    it("follows a load_on tap when its tc report is lost, once set to load_on", async () => {
+        const p = set(OOSW, "button_behaviour", "load_on");
+        await tick(50);
+        await p;
+        rig.ascii(OOSW, "0t0004 sa c4.dmx.cc 00 01");
+        expect(rig.last(OOSW).state).toBe("ON");
+    });
+
+    it("writes its one button behaviour on wire 00", async () => {
+        const from = rig.texts().length;
+        const p = set(OOSW, "button_behaviour", "event_only");
+        await tick(50);
+        expect(await p).toEqual({button_behaviour: "event_only"});
+        expect(rig.cmds(from)).toContain("c4.dmx.btn 00 01 03");
+    });
+
+    it("has a switch, button_1 actions, one behaviour; no light, power or top / bottom", () => {
+        const d = def("C4-V-OOSW120");
+        expect(d.zigbeeModel).toEqual(["C4-V-OOSW120"]);
+        const types = d.exposes.map((x: {type: string}) => x.type);
+        expect(types).toContain("switch");
+        expect(types).not.toContain("light");
+        const props = d.exposes.map((x: {property?: string; name?: string}) => x.property ?? x.name);
+        expect(props).toEqual(expect.arrayContaining(["button_behaviour", "multiclick_time_1", "firmware_version", "reset_reason"]));
+        expect(props).not.toContain("top_button_behaviour");
+        expect(props).not.toContain("power");
+        expect(props).not.toContain("min_brightness");
     });
 });

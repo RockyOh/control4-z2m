@@ -63,6 +63,7 @@ export type Family =
     | "vsw120277"
     | "vfpd120"
     | "vodim120"
+    | "voosw120"
     | "z2io"
     | "sr250"
     | "sr260";
@@ -110,6 +111,8 @@ export const MODELS: ModelInfo[] = [
     {family: "vfpd120", model: "C4-V-FPD120", aliases: ["C4-V-FPD120"], description: "Essential forward phase dimmer"},
     // Same board and Gets as the C4-V-FPD120, one button (read-only checks 2026-12-05).
     {family: "vodim120", model: "C4-V-ODIM120", aliases: ["C4-V-ODIM120"], description: "Essential plug-in outlet dimmer"},
+    // Same Essential board and Gets as the C4-V-SW120277, one button like the ODIM120 (join + Gets 2026-12-07, fw 1.1.59).
+    {family: "voosw120", model: "C4-V-OOSW120", aliases: ["C4-V-OOSW120"], description: "Essential outdoor outlet switch"},
     {
         family: "kc120277",
         model: "C4-KC120277",

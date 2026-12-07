@@ -646,6 +646,44 @@
       }
     },
     {
+      "model": "C4-V-OOSW120",
+      "family": "voosw120",
+      "aliases": [
+        "C4-V-OOSW120"
+      ],
+      "description": "Essential outdoor outlet switch",
+      "actions": {
+        "button_1_press": "initial_switch_press",
+        "button_1_release": "remote_button_short_release",
+        "button_1_single": "remote_button_short_press",
+        "button_1_double": "remote_button_double_press",
+        "button_1_triple": "remote_button_triple_press",
+        "button_1_quadruple": "remote_button_quadruple_press",
+        "button_1_hold": "remote_button_long_press",
+        "button_1_hold_release": "remote_button_long_release",
+        "button_1_tap_known": "remote_button_tap_known",
+        "button_1_fast_single": "remote_button_fast_short_press",
+        "button_1_fast_double": "remote_button_fast_double_press",
+        "button_1_fast_triple": "remote_button_fast_triple_press",
+        "button_1_fast_quadruple": "remote_button_fast_quadruple_press"
+      },
+      "eventTypes": {
+        "initial_switch_press": "initial_switch_press",
+        "remote_button_short_release": "remote_button_short_release",
+        "remote_button_short_press": "remote_button_short_press",
+        "remote_button_double_press": "remote_button_double_press",
+        "remote_button_triple_press": "remote_button_triple_press",
+        "remote_button_quadruple_press": "remote_button_quadruple_press",
+        "remote_button_long_press": "remote_button_long_press",
+        "remote_button_long_release": "remote_button_long_release",
+        "remote_button_tap_known": "remote_button_tap_known",
+        "remote_button_fast_short_press": "remote_button_fast_short_press",
+        "remote_button_fast_double_press": "remote_button_fast_double_press",
+        "remote_button_fast_triple_press": "remote_button_fast_triple_press",
+        "remote_button_fast_quadruple_press": "remote_button_fast_quadruple_press"
+      }
+    },
+    {
       "model": "C4-KC120277",
       "family": "kc120277",
       "aliases": [
@@ -1764,6 +1802,13 @@
         "hold_ramp_down",
         "cold_start_level",
         "cold_start_time",
+        "button_behaviour",
+        "multiclick_time_1",
+        "multiclick_time_2",
+        "multiclick_time_3"
+      ],
+      "voosw120": [
+        "state",
         "button_behaviour",
         "multiclick_time_1",
         "multiclick_time_2",

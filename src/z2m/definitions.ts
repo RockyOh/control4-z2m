@@ -486,7 +486,7 @@ function essentialBehaviours(): Expose[] {
     );
 }
 
-/** The C4-V-ODIM120's one button behaviour (Control4's single "Button Behavior"). */
+/** The C4-V-ODIM120's / C4-V-OOSW120's one button behaviour (Control4's single "Button Behavior"). */
 function outletBehaviour(): Expose {
     const b = ESSENTIAL_OUTLET_BUTTON;
     return e
@@ -807,6 +807,17 @@ const FAMILIES: Record<Family, FamilyDef> = {
         ],
         grouped: [LIGHT_KEYS],
         options: [dimmingCurveOption(), tapWindowOption()],
+    },
+    voosw120: {
+        exposes: [
+            e.switch().withDescription("The switched outlet"),
+            actions([ESSENTIAL_OUTLET_BUTTON.name], [...TAP_GESTURES, ...COUNTER_GESTURES]),
+            outletBehaviour(),
+            ...multiclickTimes(),
+            ...essentialHealth(),
+        ],
+        keys: ["state", ESSENTIAL_OUTLET_BUTTON.key, ...MULTICLICK_KEYS],
+        options: [tapWindowOption()],
     },
     kc120277: {
         exposes: (device: unknown) => kcExposes(kcLayoutOf(device)),
