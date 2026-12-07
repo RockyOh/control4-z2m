@@ -55,6 +55,16 @@ export class FakeTransport implements Transport {
         this.mtorrs.push(radius);
         return true;
     }
+
+    broadcasts: {destination: number; frame: OutFrame}[] = [];
+    /** False: the radio refuses broadcasts. */
+    broadcastOk = true;
+
+    async broadcast(destination: number, frame: OutFrame): Promise<boolean> {
+        if (!this.broadcastOk) return false;
+        this.broadcasts.push({destination, frame});
+        return true;
+    }
 }
 
 export const silent: Logger = {debug() {}, info() {}, warning() {}, error() {}};
@@ -103,6 +113,8 @@ export class Rig {
     readonly rediscovered: string[] = [];
     /** The network's Zigbee channel as the host knows it (undefined: not known). */
     channel: number | undefined = 25;
+    /** Zigbee2MQTT device_options (instance-wide). */
+    readonly globalOptions: Record<string, unknown> = {};
     readonly runtime: Runtime;
     readonly log: Logger & {lines: string[]};
 
@@ -159,6 +171,7 @@ export class Rig {
                 return Object.fromEntries(attrs.filter((a) => a in values).map((a) => [a, values[a]]));
             },
             handoffPending: (ieee) => this.handoffs.has(ieee),
+            globalOption: (key) => this.globalOptions[key],
             rediscover: async (ieee) => {
                 this.rediscovered.push(ieee);
             },

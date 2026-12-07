@@ -175,6 +175,26 @@ describe("EmberTransport on the real herdsman EmberAdapter", () => {
         expect(await transport.mtorr(5)).toBe(true);
         expect(args).toEqual([[0xfff9, 5]]);
     });
+
+    it("broadcasts a frame through ezsp.send as a BROADCAST, without an APS ack, on herdsman's queue", async () => {
+        const adapter = makeAdapter();
+        const calls: unknown[][] = [];
+        adapter.ezsp.send = async (...a: unknown[]) => {
+            calls.push(a);
+            return [0, 3];
+        };
+        transport = new EmberTransport(adapter, silent);
+        const data = Buffer.from("100105030020010200212c0101002123010c002018", "hex");
+        expect(await transport.broadcast(0xfffd, {profile: 0xc25d, cluster: 1, srcEp: 0xc4, dstEp: 0xc4, data})).toBe(true);
+        expect(calls).toHaveLength(1);
+        const [type, dest, apsFrame, payload] = calls[0] as [number, number, Record<string, number>, Buffer];
+        expect(type).toBe(6);
+        expect(dest).toBe(0xfffd);
+        expect(apsFrame).toMatchObject({profileId: 0xc25d, clusterId: 1, sourceEndpoint: 0xc4, destinationEndpoint: 0xc4, options: 0});
+        expect(payload.equals(data)).toBe(true);
+        adapter.ezsp.send = async () => [0x0c03, 0];
+        expect(await transport.broadcast(0xfffd, {profile: 0xc25d, cluster: 1, srcEp: 0xc4, dstEp: 0xc4, data})).toBe(false);
+    });
 });
 // biome-ignore lint/suspicious/noExplicitAny: compiled herdsman
 const EZSPAdapter = (ezspModule as any).EZSPAdapter ?? (ezspModule as any).default?.EZSPAdapter;

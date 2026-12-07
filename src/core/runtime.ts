@@ -53,6 +53,7 @@ import {
     printable,
     type ZclValue,
 } from "./protocol";
+import {SSCP_BROADCAST, Sscp, sscpReport} from "./sscp";
 import type {Store} from "./store";
 import {TrafficWatch} from "./traffic";
 import {DeliveryError, type InFrame, type OutFrame, type Transport} from "./transport";
@@ -102,8 +103,13 @@ export interface RuntimeHost {
      * direct reply gives the coordinator a fresh route to it.
      */
     rediscover?(ieee: string): Promise<void>;
+    /** An instance-wide option (Zigbee2MQTT `device_options`), e.g. `control4_sscp`. */
+    globalOption?(key: string): unknown;
     now?(): number;
 }
+
+/** Global option: broadcast the network settings (SSCP) like a Control4 controller. Default on. */
+export const SSCP_OPTION = "control4_sscp";
 
 /** How often a new device's LED defaults look again while its handoff runs. */
 const LED_DEFAULTS_RETRY = 5_000;
@@ -220,6 +226,7 @@ export class Runtime {
     readonly tx: TxPump;
     readonly anim: AnimationEngine;
     readonly traffic: TrafficWatch;
+    readonly sscp: Sscp;
     readonly ctx: DeviceContext;
     private started = false;
     /** Devices without a handler yet, for identity replies and keepalive. */
@@ -253,6 +260,18 @@ export class Runtime {
                 const raised = this.traffic.problems();
                 return raised.length ? `the instance reports ${raised.join(", ")}` : undefined;
             },
+        });
+        this.sscp = new Sscp({
+            log: host.log,
+            now,
+            channel: () => host.networkChannel?.(),
+            broadcast: async (frame) => {
+                const transport = host.transport;
+                if (!transport?.broadcast) return false;
+                return transport.broadcast(SSCP_BROADCAST, frame);
+            },
+            enabled: () => host.globalOption?.(SSCP_OPTION) !== false,
+            friendlyName: (ieee) => host.friendlyName(ieee),
         });
         this.tx = new TxPump(host.log);
         this.anim = new AnimationEngine(this.tx, host.log);
@@ -302,12 +321,14 @@ export class Runtime {
         for (const ieee of this.host.c4Devices()) this.ensureDevice(ieee, hotLoad);
         this.link.startKeepalive();
         this.traffic.start();
+        this.sscp.start();
     }
 
     stop(): void {
         this.started = false;
         this.host.transport?.stop();
         this.link.stop();
+        this.sscp.stop();
         this.traffic.stop();
         this.tx.stop();
         this.fast.clear();
@@ -808,10 +829,15 @@ export class Runtime {
                 if (isReport && source === "network") void this.sendIdentity(ieee, `model_report_${model}`);
             }
         }
+        // A device's own network settings (SSCP): one that got other values asks for a new broadcast.
+        const settings = isReport && source === "network" ? sscpReport(attrs) : undefined;
+        // Only routers: SSCP is broadcast to the always-on devices, a sleeping remote reads the values instead.
+        if (settings && this.ctx.isRouter(ieee)) this.sscp.onReport(ieee, settings);
         const fw = attrs.get(ATTR_FIRMWARE);
         if (typeof fw === "string" && fw.trim()) this.host.setFirmware(ieee, printable(fw.trim()));
         const level = attrs.get(ATTR_LEVEL);
-        if (source === "network" && typeof level === "number") {
+        // A settings report carries 0x0000 too (a constant, 2): not a level.
+        if (source === "network" && typeof level === "number" && !sscpReport(attrs)) {
             const dev = this.devices.get(ieee);
             if (dev && !PADDLE_STREAM.has(dev.family)) dev.onNetworkLevel(level);
         }

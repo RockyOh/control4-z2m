@@ -74,10 +74,13 @@ export interface Transport {
     send(nwk: number, frame: OutFrame, options?: SendOptions): Promise<void>;
     /** Broadcast a many-to-one route request; false when the radio cannot. */
     mtorr(radius: number): Promise<boolean>;
+    /** Broadcast a frame (no APS ack); false when the radio cannot or it was not queued. */
+    broadcast?(destination: number, frame: OutFrame): Promise<boolean>;
 }
 
 // Ember constants (zigbee-herdsman src/adapter/ember/enums.ts).
 const OUTGOING_DIRECT = 0;
+const OUTGOING_BROADCAST = 6;
 const APS_RETRY = 0x0040;
 const APS_ENABLE_ROUTE_DISCOVERY = 0x0100;
 const APS_ENABLE_ADDRESS_DISCOVERY = 0x1000;
@@ -270,6 +273,30 @@ export class EmberTransport implements Transport {
         if (sent) await sent;
     }
 
+    async broadcast(destination: number, frame: OutFrame): Promise<boolean> {
+        const apsFrame = {
+            profileId: frame.profile,
+            clusterId: frame.cluster,
+            sourceEndpoint: frame.srcEp,
+            destinationEndpoint: frame.dstEp,
+            options: 0,
+            groupId: 0,
+            sequence: 0,
+        };
+        let status = -1;
+        const run = async () => {
+            try {
+                [status] = await this.ezsp.send(OUTGOING_BROADCAST, destination, apsFrame, frame.data, 0, 0);
+            } catch (error) {
+                this.log.debug(`Control4 broadcast to 0x${destination.toString(16)} raised ${error}`);
+            }
+        };
+        const queue = this.adapter.queue;
+        if (queue && typeof queue.execute === "function") await queue.execute(run, destination);
+        else await run();
+        return status === SL_OK;
+    }
+
     async mtorr(radius: number): Promise<boolean> {
         if (typeof this.ezsp.ezspSendManyToOneRouteRequest !== "function") return false;
         try {
@@ -401,6 +428,29 @@ export class EzspTransport implements Transport {
         if (queue && typeof queue.execute === "function") await queue.execute(run, nwk);
         else await run();
         if (sent) await sent;
+    }
+
+    async broadcast(destination: number, frame: OutFrame): Promise<boolean> {
+        if (typeof this.driver.ezsp?.sendBroadcast !== "function") return false;
+        let ok = false;
+        const run = async () => {
+            this.follow();
+            const aps = this.driver.makeApsFrame(frame.cluster, true);
+            aps.profileId = frame.profile;
+            aps.sourceEndpoint = frame.srcEp;
+            aps.destinationEndpoint = frame.dstEp;
+            aps.options = 0;
+            try {
+                const res = await this.driver.ezsp.sendBroadcast(destination, aps, aps.sequence & 0xff, frame.data);
+                ok = (res?.status ?? res) === EMBER_SUCCESS;
+            } catch (error) {
+                this.log.debug(`Control4 broadcast to 0x${destination.toString(16)} raised ${error}`);
+            }
+        };
+        const queue = this.adapter.queue;
+        if (queue && typeof queue.execute === "function") await queue.execute(run, destination);
+        else await run();
+        return ok;
     }
 
     async mtorr(radius: number): Promise<boolean> {

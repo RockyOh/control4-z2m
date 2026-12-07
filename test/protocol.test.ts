@@ -94,8 +94,8 @@ describe("ZCL", () => {
 
     it("answers the SR260's read with the channel (uint8) and 600 (uint16)", () => {
         // The SR260 reads 0x000C and 0x0001 from its controller: the channel and a timer its own report gives as 600.
-        expect(buildIdentityFrame("0x00124b0024c0dc0d", 0x2a, [0x000c, 0x0001], 25).toString("hex")).toBe("082a01" + "0c00002019" + "010000215802");
-        expect(buildIdentityFrame("0x00124b0024c0dc0d", 0x2a, [0x000c, 0x0001], 11).toString("hex")).toBe("082a01" + "0c0000200b" + "010000215802");
+        expect(buildIdentityFrame("0x00124b0024c0dc0d", 0x2a, [0x000c, 0x0001], 25).toString("hex")).toBe("082a01" + "0c00002019" + "010000212301");
+        expect(buildIdentityFrame("0x00124b0024c0dc0d", 0x2a, [0x000c, 0x0001], 11).toString("hex")).toBe("082a01" + "0c0000200b" + "010000212301");
         // A mixed read keeps the order it was asked in.
         expect(buildIdentityFrame("0x00124b0024c0dc0d", 0x2b, [0x000a, 0x000c], 15).toString("hex")).toBe("082b01" + "0a00002002" + "0c0000200f");
         expect(parseReadAttributes(Buffer.from([0x0c, 0x00, 0x01, 0x00]))).toEqual([0x000c, 0x0001]);
@@ -103,7 +103,7 @@ describe("ZCL", () => {
     });
 
     it("answers 0x000C as unsupported without a 2.4 GHz channel (11-26) to give", () => {
-        expect(buildIdentityFrame("0x00124b0024c0dc0d", 0x2a, [0x000c, 0x0001]).toString("hex")).toBe("082a01" + "0c0086" + "010000215802");
+        expect(buildIdentityFrame("0x00124b0024c0dc0d", 0x2a, [0x000c, 0x0001]).toString("hex")).toBe("082a01" + "0c0086" + "010000212301");
         for (const channel of [0, 10, 27, 255, 25.5, Number.NaN]) {
             expect(buildIdentityFrame("0x00124b0024c0dc0d", 0x2a, [0x000c], channel).toString("hex")).toBe("082a01" + "0c0086");
         }

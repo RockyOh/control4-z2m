@@ -543,6 +543,7 @@ export default class Control4Extension {
             },
             friendlyName: (ieee) => this.z2mDevice(ieee)?.name ?? ieee,
             deviceOption: (ieee, key) => this.z2mDevice(ieee)?.options?.[key],
+            globalOption: (key) => this.settings?.get?.()?.device_options?.[key],
             setModel: (ieee, model) => {
                 const zh = this.zhDevice(ieee);
                 if (!zh) return;

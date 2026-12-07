@@ -57,7 +57,7 @@ describe("runtime: check-ins and identity", () => {
         expect(rsp?.frame.data[2]).toBe(0x01);
     });
 
-    it("answers the SR260's read with the network's channel and 600 (#57)", async () => {
+    it("answers the SR260's read with the network's channel and the announce window, 291 (#57)", async () => {
         // What an SR260 reads from its controller (sniffed 2026-11-28): 0x000C and 0x0001, never 8-10.
         rig.channel = 20;
         rig.add(SR260, "C4-SR260");
@@ -67,7 +67,7 @@ describe("runtime: check-ins and identity", () => {
         rig.inject(SR260, PROFILE_NETWORK, Buffer.from([0x00, 0x5b, 0x00, 0x0c, 0x00, 0x01, 0x00]));
         await tick(10);
         const rsp = rig.transport.sent.slice(from).filter((s) => s.frame.profile === PROFILE_NETWORK);
-        expect(rsp.map((s) => s.frame.data.toString("hex"))).toEqual(["085b01" + "0c00002014" + "010000215802"]);
+        expect(rsp.map((s) => s.frame.data.toString("hex"))).toEqual(["085b01" + "0c00002014" + "010000212301"]);
     });
 
     it("answers 0x000C as unsupported while the channel isn't known", async () => {
@@ -79,7 +79,7 @@ describe("runtime: check-ins and identity", () => {
         rig.inject(SR260, PROFILE_NETWORK, Buffer.from([0x00, 0x5d, 0x00, 0x0c, 0x00, 0x01, 0x00]));
         await tick(10);
         const rsp = rig.transport.sent.slice(from).filter((s) => s.frame.profile === PROFILE_NETWORK);
-        expect(rsp.map((s) => s.frame.data.toString("hex"))).toEqual(["085d01" + "0c0086" + "010000215802"]);
+        expect(rsp.map((s) => s.frame.data.toString("hex"))).toEqual(["085d01" + "0c0086" + "010000212301"]);
     });
 
     it("answers attributes 8-10 with the identity and any other as unsupported", async () => {
@@ -328,7 +328,7 @@ describe("runtime: re-joins", () => {
         const read = Buffer.from([0x00, 0x2c, 0x00, 0x0c, 0x00, 0x01, 0x00]);
         rig.transport.onFrame?.({nwk: 0x777b, profile: PROFILE_NETWORK, cluster: 1, srcEp: 2, dstEp: 2, data: read, lqi: 200, unicast: true});
         await tick(100);
-        expect(identitiesTo(0x777b).map((s) => s.frame.data.toString("hex"))).toEqual(["082c01" + "0c00002019" + "010000215802"]);
+        expect(identitiesTo(0x777b).map((s) => s.frame.data.toString("hex"))).toEqual(["082c01" + "0c00002019" + "010000212301"]);
         expect(rig.log.lines).toContain("info: Control4: answered a read from network address 30587, which Zigbee2MQTT does not know yet");
     });
 

@@ -294,7 +294,7 @@ describe("extension end to end", () => {
     }
 
     it("answers a read of 0x000C with the channel herdsman reports (#57)", async () => {
-        expect(await channelRead(0x5b)).toBe("085b01" + "0c00002019" + "010000215802");
+        expect(await channelRead(0x5b)).toBe("085b01" + "0c00002019" + "010000212301");
     });
 
     it("answers 0x000C as unsupported until herdsman tells the channel, then with it", async () => {
@@ -314,8 +314,8 @@ describe("extension end to end", () => {
         ]);
         fail = false;
         // The read that finds it unknown asks herdsman again; the next one gets it.
-        expect(await channelRead(0x5c)).toBe("085c01" + "0c0086" + "010000215802");
-        expect(await channelRead(0x5d)).toBe("085d01" + "0c0000200f" + "010000215802");
+        expect(await channelRead(0x5c)).toBe("085c01" + "0c0086" + "010000212301");
+        expect(await channelRead(0x5d)).toBe("085d01" + "0c0000200f" + "010000212301");
     });
 
     // A DIM1-Z, dead for a day, showed available for ~11 min after each hourly check-in.
