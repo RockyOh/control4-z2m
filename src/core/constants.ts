@@ -564,7 +564,7 @@ export const QUIET_CHECKINS_OPTION = "quiet_checkins";
 export const DIMMING_CURVE_OPTION = "dimming_curve";
 /** /set key of a metered dimmer: the min / max calibration run (src/devices/calibrate.ts). */
 export const CALIBRATE_KEY = "calibrate";
-export const CALIBRATE_VALUES = ["measure", "measure_and_apply"] as const;
+export const CALIBRATE_VALUES = ["measure", "measure_and_apply", "apply_last"] as const;
 export const CALIBRATION_KEY = "calibration";
 export const CALIBRATION_MIN_KEY = "calibration_min";
 export const CALIBRATION_MAX_KEY = "calibration_max";

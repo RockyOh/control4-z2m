@@ -357,7 +357,7 @@ function calibration(): Expose[] {
             .enum(CALIBRATE_KEY, ea.SET, [...CALIBRATE_VALUES])
             .withLabel("Calibrate min / max")
             .withDescription(
-                "Step the light through 1-100 % (about 1-2 minutes, the light visibly changes), read its power at each step and work out min / max brightness. measure: report only. measure_and_apply: also write them. The light is put back as it was",
+                "Step the light through 1-100 % (about 1-2 minutes, the light visibly changes), read its power at each step and work out min / max brightness. measure: report only. measure_and_apply: also write them. apply_last: write the last run's result. The light is put back as it was",
             )
             .withCategory("config"),
         e

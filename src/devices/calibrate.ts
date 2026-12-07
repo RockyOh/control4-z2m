@@ -11,7 +11,11 @@
  *
  * Watts are not light: max is a good guess (a flat top in watts is a flat top in
  * light), min is a starting point to tune by eye. "measure" reports; "measure_and_apply"
- * also writes the result to the dimmer.
+ * also writes the result to the dimmer; "apply_last" writes the last run's result.
+ *
+ * Many LED loads drop out at the bottom (theater cans, 2026-12-07: 0 W and about 7 mA,
+ * the dimmer's own draw, up to 15 %, 5 W at 20 %). Between the last unlit step and the
+ * first lit one the run probes 1 % at a time, so min lands on the first lit percent.
  */
 
 import {CALIBRATE_VALUES, CALIBRATION_KEY, CALIBRATION_MAX_KEY, CALIBRATION_MIN_KEY} from "../core/constants";
@@ -78,14 +82,36 @@ export class Calibrator {
         };
     }
 
-    /** /set calibrate: starts a run in the background; one at a time. */
-    start(value: unknown): Payload {
+    /** /set calibrate: starts a run in the background (one at a time), or applies the last result. */
+    async start(value: unknown): Promise<Payload> {
         const mode = String(value);
         if (!(CALIBRATE_VALUES as readonly string[]).includes(mode)) throw new Error(`calibrate must be one of ${CALIBRATE_VALUES.join(", ")}`);
         if (this.running) return {[CALIBRATION_KEY]: "already running"};
+        if (mode === "apply_last") return this.applyLast();
         this.running = true;
         this.dev.spawn(this.run(mode === "measure_and_apply").finally(() => (this.running = false)));
         return {[CALIBRATION_KEY]: "running"};
+    }
+
+    /** Write the last run's min / max to the dimmer. */
+    private async applyLast(): Promise<Payload> {
+        const min = this.dev.setting<number>(CALIBRATION_MIN_KEY);
+        const max = this.dev.setting<number>(CALIBRATION_MAX_KEY);
+        if (typeof min !== "number" || typeof max !== "number") throw new Error("no calibration result yet: run measure first");
+        await this.tv.set("min_brightness", min);
+        await this.tv.set("max_brightness", max);
+        this.dev.log.info(`Control4 ${this.dev.name}: applied the last calibration: min ${min}, max ${max}`);
+        return {min_brightness: min, max_brightness: max};
+    }
+
+    /** One step: the load to pct, settled, its power read. */
+    private async step(pct: number, points: Array<[number, number]>): Promise<number | undefined> {
+        if (!this.dev.alive) throw new Error("stopped");
+        await this.load.moveTo(pctToBrightness(pct), 0);
+        await this.dev.sleep(STEP_SETTLE);
+        const w = await this.readWatts();
+        if (w !== undefined) points.push([pct, w]);
+        return w;
     }
 
     /** The next power reading (a poll is sent); undefined if none comes in time. */
@@ -119,14 +145,21 @@ export class Calibrator {
         try {
             await this.tv.set("min_brightness", 1);
             await this.tv.set("max_brightness", 100);
-            for (const pct of CALIBRATION_STEPS) {
-                if (!dev.alive) throw new Error("stopped");
-                await this.load.moveTo(pctToBrightness(pct), 0);
-                await dev.sleep(STEP_SETTLE);
-                const w = await this.readWatts();
-                if (w !== undefined) points.push([pct, w]);
+            for (const pct of CALIBRATION_STEPS) await this.step(pct, points);
+            // A dropout at the bottom: find the first lit percent between the last unlit step and the first lit one.
+            const lit = points.findIndex(([, w]) => w > 0);
+            if (lit > 0 && points[lit - 1][1] <= 0) {
+                for (let pct = points[lit - 1][0] + 1; pct < points[lit][0]; pct++) {
+                    const w = await this.step(pct, points);
+                    if (w !== undefined && w > 0) break;
+                }
+                points.sort((a, b) => a[0] - b[0]);
             }
             result = analyse(points);
+            if (result) {
+                dev.saveSetting(CALIBRATION_MIN_KEY, result.min);
+                dev.saveSetting(CALIBRATION_MAX_KEY, result.max);
+            }
         } catch (error) {
             failed = (error as Error)?.message ?? String(error);
         } finally {

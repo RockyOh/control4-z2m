@@ -133,6 +133,31 @@ describe("calibration run on a C4-APD120", () => {
         expect(rig.last(APD)).toMatchObject({min_brightness: 1, max_brightness: 55});
     });
 
+    it("probes 1 % at a time across a dropout, so min is the first lit percent", async () => {
+        // Off (0 W) up to 17 %, lit from 18 %: the coarse steps see 15 off and 20 lit.
+        const dropout = (p: number) => (p < 18 ? 0 : led(p));
+        await rig.runtime.set(APD, CALIBRATE_KEY, "measure", {message: {}});
+        await runUntilDone(dropout);
+        expect(rig.last(APD)[CALIBRATION_KEY]).toMatch(/ 15:0 16:0 17:0 18:16 20:17 /);
+        expect(rig.last(APD).calibration_min).toBe(18);
+    });
+
+    it("applies the last run's result with apply_last", async () => {
+        await expect(rig.runtime.set(APD, CALIBRATE_KEY, "apply_last", {message: {}})).rejects.toThrow(/run measure first/);
+        await rig.runtime.set(APD, CALIBRATE_KEY, "measure", {message: {}});
+        await runUntilDone(led);
+        const from = rig.texts().length;
+        const p = rig.runtime.set(APD, CALIBRATE_KEY, "apply_last", {message: {}});
+        await tick(100);
+        expect(await p).toEqual({min_brightness: 1, max_brightness: 55});
+        // The last two writes (the run's restore may still be re-sent by its read-back check).
+        expect(
+            tvWrites(from)
+                .slice(-2)
+                .map((t) => t.replace(/^0s[0-9a-f]{4} /, "")),
+        ).toEqual(["c4.dm.tv 00 08 00000001", "c4.dm.tv 00 06 00000037"]);
+    });
+
     it("runs one at a time", async () => {
         await rig.runtime.set(APD, CALIBRATE_KEY, "measure", {message: {}});
         expect(await rig.runtime.set(APD, CALIBRATE_KEY, "measure", {message: {}})).toEqual({[CALIBRATION_KEY]: "already running"});
