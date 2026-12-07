@@ -33,6 +33,49 @@ describe("calibration analysis", () => {
         expect(r?.min).toBe(8);
     });
 
+    it("takes the first lit percent after a dropout, even below 5 % of full (theater/main 2026-12-07)", () => {
+        const main: Array<[number, number]> = [
+            [1, 0],
+            [2, 0],
+            [3, 0],
+            [5, 0],
+            [8, 0],
+            [10, 0],
+            [11, 1],
+            [15, 1],
+            [20, 4],
+            [25, 7],
+            [30, 11],
+            [35, 16],
+            [40, 20],
+            [45, 24],
+            [50, 29],
+            [55, 33],
+            [60, 37],
+            [70, 40],
+            [80, 39],
+            [90, 39],
+            [100, 39],
+        ];
+        expect(analyse(main)).toEqual({min: 11, max: 70, full: 40});
+        const seating: Array<[number, number]> = [
+            [1, 0],
+            [10, 0],
+            [15, 0],
+            [16, 2],
+            [20, 3],
+            [25, 5],
+            [30, 7],
+            [40, 13],
+            [50, 19],
+            [60, 24],
+            [70, 27],
+            [80, 27],
+            [100, 26],
+        ];
+        expect(analyse(seating)).toEqual({min: 16, max: 70, full: 27});
+    });
+
     it("says nothing for a load too small to measure", () => {
         expect(analyse(points(() => 2))).toBeUndefined();
         expect(

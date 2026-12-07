@@ -6,8 +6,8 @@
  *
  *   max: the lowest step that already draws MAX_SHARE of full power (an LED load goes
  *        flat well before 100 %); 100 when nothing before 100 does.
- *   min: the lowest step that draws MIN_SHARE of full power, or the first lit step
- *        after a dropout to 0 W, whichever is higher.
+ *   min: after a dropout to 0 W, the first lit percent; with no dropout, the lowest
+ *        step that draws MIN_SHARE of full power.
  *
  * Watts are not light: max is a good guess (a flat top in watts is a flat top in
  * light), min is a starting point to tune by eye. "measure" reports; "measure_and_apply"
@@ -48,14 +48,16 @@ export function analyse(points: Array<[number, number]>): Calibration | undefine
     if (full < MIN_FULL_WATTS) return undefined;
     const sorted = [...points].sort((a, b) => a[0] - b[0]);
     const max = sorted.find(([, w]) => w >= MAX_SHARE * full)?.[0] ?? 100;
-    // A dropout: the last unlit step below the lit range; min goes above it.
-    let afterDropout = 1;
+    // A dropout (an unlit step below the lit range): min is the first lit percent after
+    // it (theater cans 2026-12-07: lit at 11 % with 1 W; 5 % of full would say 20, too high).
+    // No dropout: min is where the load draws MIN_SHARE of full.
+    let afterDropout: number | undefined;
     for (const [pct, w] of sorted) {
         if (pct >= max) break;
         if (w <= 0) afterDropout = sorted.find(([p, x]) => p > pct && x > 0)?.[0] ?? pct;
     }
     const share = sorted.find(([, w]) => w >= MIN_SHARE * full)?.[0] ?? 1;
-    const min = Math.min(Math.max(share, afterDropout), Math.max(1, max - 10));
+    const min = Math.min(afterDropout ?? share, Math.max(1, max - 10));
     return {min, max: max >= 95 ? 100 : max, full};
 }
 
