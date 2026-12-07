@@ -38,6 +38,7 @@ import {
     PADDLE_HALVES,
     PALETTE_NAMES,
     POWER_KEYS,
+    QUIET_CHECKINS_OPTION,
     REBOOT_KEY,
     REBOOT_UNTESTED,
     REMOTE_GESTURES,
@@ -947,7 +948,19 @@ function withoutReboot(fam: FamilyDef): FamilyDef {
     };
 }
 
-function definition(model: string, zigbeeModel: string[], description: string, family: FamilyDef | undefined) {
+/**
+ * Device option: answer this device's routine check-ins only when needed, as a Control4
+ * controller does (it does not answer a router's check-in). Opt-in while it is tested.
+ */
+function quietCheckinsOption(): Expose {
+    return e
+        .binary(QUIET_CHECKINS_OPTION, ea.SET, true, false)
+        .withDescription(
+            "Answer this device's routine check-ins with the controller identity only when needed (first after a start, a re-join, once an hour), as a Control4 controller does. Default false (every check-in answered)",
+        );
+}
+
+function definition(model: string, zigbeeModel: string[], description: string, family: FamilyDef | undefined, router = true) {
     const fam = family && REBOOT_UNTESTED.has(model) ? withoutReboot(family) : family;
     const keys = [...(fam?.keys ?? []), ...COMMON_KEYS];
     const exposes = fam?.exposes ?? [
@@ -970,12 +983,13 @@ function definition(model: string, zigbeeModel: string[], description: string, f
     };
     if (fam?.endpoint) def.endpoint = fam.endpoint;
     if (fam?.multiEndpoint) def.meta = {multiEndpoint: true};
-    if (fam?.options) def.options = fam.options;
+    const options = [...(fam?.options ?? []), ...(router ? [quietCheckinsOption()] : [])];
+    if (options.length) def.options = options;
     return def;
 }
 
 export function buildDefinitions() {
-    const defs = MODELS.map((m) => definition(m.model, m.aliases, m.description, FAMILIES[m.family]));
+    const defs = MODELS.map((m) => definition(m.model, m.aliases, m.description, FAMILIES[m.family], m.family !== "sr250" && m.family !== "sr260"));
     defs.push(definition(GENERIC_MODEL, [GENERIC_MODEL], "Zigbee device (model not yet known)", undefined));
     return defs;
 }

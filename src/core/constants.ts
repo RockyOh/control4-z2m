@@ -553,6 +553,8 @@ export const COLD_START_TIME_KEY = "cold_start_time";
 export const REBOOT_KEY = "reboot";
 /** Device option of those models: false stops the automatic reboot of an unreachable or re-joining device. */
 export const AUTO_REBOOT_OPTION = "auto_reboot";
+/** Device option: answer routine check-ins only when needed (as a Control4 controller does). */
+export const QUIET_CHECKINS_OPTION = "quiet_checkins";
 /**
  * Models of a family that is rebooted remotely whose own reboot is untested: no Reboot
  * button and no automatic reboots. The FPD120 runs on the APD120's family.

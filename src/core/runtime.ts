@@ -36,6 +36,7 @@ import {
     PROFILE_BUTTON,
     PROFILE_NETWORK,
     PROFILE_OUTLET,
+    QUIET_CHECKINS_OPTION,
 } from "./constants";
 import {FastTaps} from "./fasttap";
 import {LED_DEFAULT_COLOUR, LED_DEFAULTS_KEY, LED_DEFAULTS_MIGRATION} from "./leds";
@@ -148,6 +149,14 @@ export const REJOIN_STUCK_WINDOW = 3.5 * 60 * 60_000;
 export const REJOIN_REBOOT_DELAY = 30_000;
 export const REJOIN_REBOOT_JITTER = 30_000;
 
+/**
+ * A device with quiet_checkins on gets the identity on a routine check-in only when it has
+ * not had one delivered in this long (a Control4 controller does not answer a router's
+ * check-in at all: Core5 capture 2026-12-06). Its first check-in after a start, after a
+ * re-join, and every read are still answered.
+ */
+export const QUIET_IDENTITY_REFRESH = 60 * 60_000;
+
 /** A check-in, or the device polling for its controller: the identity it gets back is what keeps it ours. */
 const isCheckinSource = (source: string) => source === "read_attributes" || source.startsWith("model_report");
 
@@ -245,6 +254,10 @@ export class Runtime {
     private readonly now: () => number;
     /** TSN for identities sent by network address (a device Zigbee2MQTT doesn't know yet). */
     private unknownTsn = 0;
+    /** When each device last had the controller identity delivered. */
+    private identityOkAt = new Map<string, number>();
+    /** Check-in replies: sent, left out (quiet_checkins, or a retry already under way), not delivered. */
+    readonly checkins = {answered: 0, quiet: 0, covered: 0, undelivered: 0};
 
     constructor(readonly host: RuntimeHost) {
         const now = () => (host.now ? host.now() : Date.now());
@@ -556,6 +569,7 @@ export class Runtime {
     async sendIdentity(ieee: string, source: string, read?: ReadRequest, urgent = true): Promise<void> {
         const sent = await this.transmitIdentity(ieee, source, read, urgent);
         if (!(sent instanceof Error)) return;
+        this.checkins.undelivered++;
         // Evidence for a device that stops answering (#60), and the reply must still arrive.
         const checkin = isCheckinSource(source);
         this.log.info(
@@ -586,6 +600,7 @@ export class Runtime {
         try {
             await this.link.transmit(ieee, () => this.sendRaw(ieee, {profile: PROFILE_NETWORK, cluster: C4_CLUSTER, srcEp: 2, dstEp: 2, data}), urgent);
             this.log.debug(`Control4 identity (${source}) sent to ${ieee}`);
+            this.identityOkAt.set(ieee, this.now());
             return true;
         } catch (error) {
             if (isDeliveryFailure(error)) return error as Error;
@@ -707,6 +722,8 @@ export class Runtime {
         const dev = this.get(ieee);
         if (!dev) return;
         dev.noteRejoined();
+        // It may have forgotten its controller: its next check-in is answered whatever quiet_checkins says.
+        this.identityOkAt.delete(dev.ieee);
         const token = (this.rejoins.get(dev.ieee) ?? 0) + 1;
         this.rejoins.set(dev.ieee, token);
         const current = () => dev.alive && this.rejoins.get(dev.ieee) === token;
@@ -826,7 +843,7 @@ export class Runtime {
             const model = canonicalModel(modelFromCheckin(modelRaw));
             if (isValidModel(model)) {
                 this.learnModel(ieee, model);
-                if (isReport && source === "network") void this.sendIdentity(ieee, `model_report_${model}`);
+                if (isReport && source === "network") this.answerCheckin(ieee, model);
             }
         }
         // A device's own network settings (SSCP): one that got other values asks for a new broadcast.
@@ -841,6 +858,25 @@ export class Runtime {
             const dev = this.devices.get(ieee);
             if (dev && !PADDLE_STREAM.has(dev.family)) dev.onNetworkLevel(level);
         }
+    }
+
+    /**
+     * A routine check-in: answered with the controller identity, unless a retry of an earlier
+     * reply is under way (that one answers it), or the device has quiet_checkins on and had
+     * the identity delivered within QUIET_IDENTITY_REFRESH.
+     */
+    private answerCheckin(ieee: string, model: string): void {
+        if (this.recovering.has(ieee)) {
+            this.checkins.covered++;
+            return;
+        }
+        const okAt = this.identityOkAt.get(ieee);
+        if (this.host.deviceOption(ieee, QUIET_CHECKINS_OPTION) === true && okAt !== undefined && this.now() - okAt < QUIET_IDENTITY_REFRESH) {
+            this.checkins.quiet++;
+            return;
+        }
+        this.checkins.answered++;
+        void this.sendIdentity(ieee, `model_report_${model}`);
     }
 
     learnModel(ieee: string, model: string): void {
