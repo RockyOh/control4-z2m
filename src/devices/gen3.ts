@@ -17,6 +17,7 @@ import {
     BUTTON_BEHAVIOUR_NAMES,
     BUTTON_BEHAVIOURS,
     type ButtonBehaviour,
+    DIMMING_CURVE_OPTION,
     HA_PROFILE,
     LED_MODE_NAMES,
     LED_MODES,
@@ -36,7 +37,7 @@ import type {StateReadResult} from "../core/link";
 import {buildZclCommand, CLUSTER_ON_OFF, hex2, lastValue, parseHex, pctToBrightness, scaleHex} from "../core/protocol";
 import {AnimationKeys} from "./animkeys";
 import {type C4Device, type Payload, type SetMeta, toBool, toNumber} from "./base";
-import {FadeHold, LoadControl, OFF_TRANSITION_KEY, ON_TRANSITION_KEY, TvParams} from "./dimming";
+import {curveExponent, FadeHold, LoadControl, OFF_TRANSITION_KEY, ON_TRANSITION_KEY, TvParams} from "./dimming";
 import {autoRebootOptionOn, SETTINGS_READ_DELAY, SETTINGS_READ_KEY, sendReboot} from "./dm";
 import {DmxDevice} from "./dmx";
 import {LedKeys} from "./ledkeys";
@@ -681,6 +682,7 @@ export class DimmerLoad {
             // A turn-on from off with a cold start set keeps the cold start (as on the DIM1-Z).
             fadeAllowed: (level) => level <= 0 || dev.isOn() || this.tv.value("cold_start_level") <= 0,
             zclLevelPercent: options.zclLevelPercent,
+            curve: () => curveExponent(dev.option(DIMMING_CURVE_OPTION)),
         });
     }
 
@@ -745,7 +747,9 @@ export class DimmerLoad {
         return true;
     }
 
-    private applyLevel(level: number): void {
+    /** A device level (0-254): published through the dimming curve, as the level asked for. */
+    private applyLevel(deviceLevel: number): void {
+        const level = this.load.reported(deviceLevel);
         this.load.noteLevel(level);
         this.dev.publish(level > 0 ? {state: "ON", brightness: level} : {state: "OFF"});
     }

@@ -5,7 +5,7 @@
  * hold on the dimmers' mid-fade level reports and the c4.dm.tv parameter numbers.
  */
 
-import {DM_TV_PARAMS, HA_PROFILE, RAMP_IDX_OFF, RAMP_IDX_ON, type TvParam} from "../core/constants";
+import {DIMMING_CURVES, DM_TV_PARAMS, HA_PROFILE, RAMP_IDX_OFF, RAMP_IDX_ON, type TvParam} from "../core/constants";
 import {CLUSTER_LEVEL, hex2, hex4, moveToLevelWithOnOff, parseHex, pctToBrightness} from "../core/protocol";
 import {type C4Device, type Payload, type SetMeta, toBool, toNumber} from "./base";
 
@@ -20,6 +20,8 @@ const DEFAULT_OFF_TRANSITION = 2.0;
 export class LoadControl {
     private settleTimer: NodeJS.Timeout | undefined;
     private lastOnLevel: number | undefined;
+    /** The last level asked for and the device level it went out as (dimming curve). */
+    private lastSent: {asked: number; sent: number} | undefined;
 
     constructor(
         private readonly dev: C4Device,
@@ -52,6 +54,8 @@ export class LoadControl {
              * C4-V-FPD120 (level 30 -> 30 %). Levels are converted as they go out.
              */
             zclLevelPercent?: boolean;
+            /** The dimming curve's exponent (1 = linear): levels asked for are sent through it. */
+            curve?: () => number;
         } = {},
     ) {}
 
@@ -72,6 +76,16 @@ export class LoadControl {
             this.lastOnLevel = level;
             this.dev.saveSetting("last_level", level);
         });
+    }
+
+    /**
+     * A device level (0-254) as the level to publish: through the dimming curve backwards,
+     * or the level asked for when it is the level we sent (no rounding drift).
+     */
+    reported(level: number): number {
+        if (level <= 0) return 0;
+        if (this.lastSent && this.lastSent.sent === level) return this.lastSent.asked;
+        return curveIn(level, this.options.curve?.() ?? 1);
     }
 
     lastLevel(): number | undefined {
@@ -174,8 +188,17 @@ export class LoadControl {
             return {state: "OFF"};
         }
         let level = brightness !== undefined && brightness > 0 ? brightness : this.onLevel();
-        if (fadeFor(level)) level = await this.fadeTo(level, transitionOverride as number);
-        else await this.moveTo(level, Math.max(transitionOverride ?? this.onTransition(), this.options.minOnTransition ?? 0));
+        const exponent = this.options.curve?.() ?? 1;
+        const sent = curveOut(level, exponent);
+        this.lastSent = {asked: level, sent};
+        if (fadeFor(sent)) {
+            const got = await this.fadeTo(sent, transitionOverride as number);
+            if (got !== sent) {
+                // Held to min / max brightness: say where it went.
+                level = curveIn(got, exponent);
+                this.lastSent = {asked: level, sent: got};
+            }
+        } else await this.moveTo(sent, Math.max(transitionOverride ?? this.onTransition(), this.options.minOnTransition ?? 0));
         if (!dimmable) return {state: "ON"};
         return {state: "ON", brightness: level};
     }
@@ -225,6 +248,28 @@ export class LoadControl {
 }
 
 /** A level (0-254) as the percent a percent-scale device takes: never 0 for a level above 0. */
+/** The lowest level a curve sends for a level above 0: 1 % (a lower one may read as off). */
+const CURVE_FLOOR = 3;
+
+/** A level asked for (0-254) as the level sent: 254 * (level / 254) ^ exponent. */
+export function curveOut(level: number, exponent: number): number {
+    if (level <= 0) return 0;
+    if (exponent === 1) return level;
+    return Math.max(CURVE_FLOOR, Math.min(254, Math.round(254 * (level / 254) ** exponent)));
+}
+
+/** A device level (0-254) back through the curve: 254 * (level / 254) ^ (1 / exponent). */
+export function curveIn(level: number, exponent: number): number {
+    if (level <= 0) return 0;
+    if (exponent === 1) return level;
+    return Math.max(1, Math.min(254, Math.round(254 * (level / 254) ** (1 / exponent))));
+}
+
+/** A device option value as the curve's exponent (unknown or missing = linear). */
+export function curveExponent(value: unknown): number {
+    return DIMMING_CURVES[String(value ?? "linear")] ?? 1;
+}
+
 export function zclPercent(level: number): number {
     if (level <= 0) return 0;
     return Math.max(1, Math.min(100, Math.round((level * 100) / 254)));

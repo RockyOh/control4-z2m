@@ -17,6 +17,8 @@ import {
     COUNTER_GESTURES,
     DEFAULT_TAP_WINDOW_MS,
     DIM1Z_TV_PARAMS,
+    DIMMING_CURVE_OPTION,
+    DIMMING_CURVES,
     ESSENTIAL_BEHAVIOURS,
     ESSENTIAL_HALVES,
     ESSENTIAL_OUTLET_BUTTON,
@@ -334,6 +336,15 @@ function autoRebootOption(what: "dimmer" | "keypad"): Expose {
         );
 }
 
+/** Device option of a dimmer the curve runs on (Gen3, Essential, keypad dimmer). */
+function dimmingCurveOption(): Expose {
+    return e
+        .enum(DIMMING_CURVE_OPTION, ea.SET, Object.keys(DIMMING_CURVES))
+        .withDescription(
+            "How levels from Home Assistant map to the dimmer: linear (default, as sent), soft or strong (more of the slider for the dim end: 50 % sends about 35 % / 25 %). The paddle's own dimming is not changed",
+        );
+}
+
 function paddleLocalControl(): Expose {
     return e
         .binary("paddle_local_control", ea.STATE_SET, "ON", "OFF")
@@ -604,7 +615,7 @@ const FAMILIES: Record<Family, FamilyDef> = {
             REBOOT_KEY,
         ],
         grouped: [LIGHT_KEYS],
-        options: [...pollOptions(true), tapWindowOption(), autoRebootOption("dimmer")],
+        options: [dimmingCurveOption(), ...pollOptions(true), tapWindowOption(), autoRebootOption("dimmer")],
     },
     dim1z: {
         exposes: [
@@ -736,7 +747,7 @@ const FAMILIES: Record<Family, FamilyDef> = {
         ],
         keys: [...LIGHT_KEYS, "on_transition", "off_transition", ...RAMP_KEYS, ...APD120_TV_PARAMS.map((p) => p.key), ...BEHAVIOUR_KEYS, ...MULTICLICK_KEYS],
         grouped: [LIGHT_KEYS],
-        options: [tapWindowOption()],
+        options: [dimmingCurveOption(), tapWindowOption()],
     },
     vodim120: {
         exposes: [
@@ -758,7 +769,7 @@ const FAMILIES: Record<Family, FamilyDef> = {
             ...MULTICLICK_KEYS,
         ],
         grouped: [LIGHT_KEYS],
-        options: [tapWindowOption()],
+        options: [dimmingCurveOption(), tapWindowOption()],
     },
     kc120277: {
         exposes: (device: unknown) => kcExposes(kcLayoutOf(device)),
@@ -778,7 +789,7 @@ const FAMILIES: Record<Family, FamilyDef> = {
             ...POWER_KEYS,
         ],
         grouped: [LIGHT_KEYS],
-        options: [...pollOptions(true), tapWindowOption(), kcNumberingOption(), kcLayoutOption()],
+        options: [dimmingCurveOption(), ...pollOptions(true), tapWindowOption(), kcNumberingOption(), kcLayoutOption()],
     },
     kp2: keypadFamily(2),
     kp3: keypadFamily(3),

@@ -556,6 +556,14 @@ export const AUTO_REBOOT_OPTION = "auto_reboot";
 /** Device option: answer routine check-ins only when needed (as a Control4 controller does). */
 export const QUIET_CHECKINS_OPTION = "quiet_checkins";
 /**
+ * Device option of a Gen3 / Essential / keypad dimmer: the curve between the level asked
+ * for (Home Assistant, scenes) and the level sent to the dimmer. "linear" sends it as is;
+ * the others give the dim end more of the slider (sent = asked ^ exponent, 0-1 scale).
+ * The paddle's own dimming stays the dimmer's.
+ */
+export const DIMMING_CURVE_OPTION = "dimming_curve";
+export const DIMMING_CURVES: Readonly<Record<string, number>> = {linear: 1, soft: 1.5, strong: 2};
+/**
  * Models of a family that is rebooted remotely whose own reboot is untested: no Reboot
  * button and no automatic reboots. The FPD120 runs on the APD120's family.
  */
