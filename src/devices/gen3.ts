@@ -17,6 +17,7 @@ import {
     BUTTON_BEHAVIOUR_NAMES,
     BUTTON_BEHAVIOURS,
     type ButtonBehaviour,
+    CALIBRATE_KEY,
     DIMMING_CURVE_OPTION,
     HA_PROFILE,
     LED_MODE_NAMES,
@@ -37,6 +38,7 @@ import type {StateReadResult} from "../core/link";
 import {buildZclCommand, CLUSTER_ON_OFF, hex2, lastValue, parseHex, pctToBrightness, scaleHex} from "../core/protocol";
 import {AnimationKeys} from "./animkeys";
 import {type C4Device, type Payload, type SetMeta, toBool, toNumber} from "./base";
+import {Calibrator} from "./calibrate";
 import {curveExponent, FadeHold, LoadControl, OFF_TRANSITION_KEY, ON_TRANSITION_KEY, TvParams} from "./dimming";
 import {autoRebootOptionOn, SETTINGS_READ_DELAY, SETTINGS_READ_KEY, sendReboot} from "./dm";
 import {DmxDevice} from "./dmx";
@@ -784,6 +786,7 @@ export class Apd120 extends PaddleDevice {
     /** The FPD120 runs on this class, its reboot untested. */
     protected override readonly remoteReboot = !REBOOT_UNTESTED.has(this.model);
     readonly dimmer = new DimmerLoad(this);
+    private cal: Calibrator | undefined;
 
     get load(): LoadControl {
         return this.dimmer.load;
@@ -809,7 +812,15 @@ export class Apd120 extends PaddleDevice {
 
     // A tap moves no state here: syncClick stays the base's no-op (DimmerLoad says why).
 
+    /** The min / max calibration run (made on first use; it needs the power meter). */
+    calibrator(): Calibrator {
+        if (!this.pwr) throw new Error("no power meter");
+        this.cal ??= new Calibrator(this, this.dimmer.load, this.dimmer.tv, this.pwr);
+        return this.cal;
+    }
+
     override async setValue(key: string, value: unknown, meta: SetMeta): Promise<Payload | undefined> {
+        if (key === CALIBRATE_KEY) return this.calibrator().start(value);
         if (this.dimmer.handles(key)) return this.dimmer.set(key, value, meta);
         return super.setValue(key, value, meta);
     }

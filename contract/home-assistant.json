@@ -1622,7 +1622,8 @@
         "multiclick_time_2",
         "multiclick_time_3",
         "tx_power",
-        "reboot"
+        "reboot",
+        "calibrate"
       ],
       "dim1z": [
         "state",
@@ -1932,7 +1933,8 @@
         "current",
         "power_apparent",
         "power_factor",
-        "energy"
+        "energy",
+        "calibrate"
       ],
       "kp2": [
         "led_brightness",

@@ -14,6 +14,11 @@ import {
     AUX_BUTTONS,
     BMC_DEFAULTS,
     BUTTON_BEHAVIOUR_NAMES,
+    CALIBRATE_KEY,
+    CALIBRATE_VALUES,
+    CALIBRATION_KEY,
+    CALIBRATION_MAX_KEY,
+    CALIBRATION_MIN_KEY,
     COUNTER_GESTURES,
     DEFAULT_TAP_WINDOW_MS,
     DIM1Z_TV_PARAMS,
@@ -345,6 +350,36 @@ function dimmingCurveOption(): Expose {
         );
 }
 
+/** Min / max calibration from the power draw (a dimmer with a power meter). */
+function calibration(): Expose[] {
+    return [
+        e
+            .enum(CALIBRATE_KEY, ea.SET, [...CALIBRATE_VALUES])
+            .withLabel("Calibrate min / max")
+            .withDescription(
+                "Step the light through 1-100 % (about 1-2 minutes, the light visibly changes), read its power at each step and work out min / max brightness. measure: report only. measure_and_apply: also write them. The light is put back as it was",
+            )
+            .withCategory("config"),
+        e
+            .text(CALIBRATION_KEY, ea.STATE)
+            .withLabel("Calibration")
+            .withDescription("Last calibration: the suggested min / max, full power, and each step's percent:watts")
+            .withCategory("diagnostic"),
+        e
+            .numeric(CALIBRATION_MIN_KEY, ea.STATE)
+            .withUnit("%")
+            .withLabel("Calibration min")
+            .withDescription("Suggested min brightness")
+            .withCategory("diagnostic"),
+        e
+            .numeric(CALIBRATION_MAX_KEY, ea.STATE)
+            .withUnit("%")
+            .withLabel("Calibration max")
+            .withDescription("Suggested max brightness")
+            .withCategory("diagnostic"),
+    ];
+}
+
 function paddleLocalControl(): Expose {
     return e
         .binary("paddle_local_control", ea.STATE_SET, "ON", "OFF")
@@ -593,6 +628,7 @@ const FAMILIES: Record<Family, FamilyDef> = {
             ledNotification(),
             ambient(),
             ...powerSensors(),
+            ...calibration(),
             dimmingPhase(),
             ...gen3Health(true),
             rebootButton(APD120_REBOOT),
@@ -613,6 +649,7 @@ const FAMILIES: Record<Family, FamilyDef> = {
             ...POWER_KEYS,
             ...GEN3_KEYS,
             REBOOT_KEY,
+            CALIBRATE_KEY,
         ],
         grouped: [LIGHT_KEYS],
         options: [dimmingCurveOption(), ...pollOptions(true), tapWindowOption(), autoRebootOption("dimmer")],
@@ -787,6 +824,7 @@ const FAMILIES: Record<Family, FamilyDef> = {
             ...KC_KEYS,
             ...POSITION_BEHAVIOUR_KEYS,
             ...POWER_KEYS,
+            CALIBRATE_KEY,
         ],
         grouped: [LIGHT_KEYS],
         options: [dimmingCurveOption(), ...pollOptions(true), tapWindowOption(), kcNumberingOption(), kcLayoutOption()],
@@ -850,6 +888,7 @@ export function kdExposes(layout: KcLayout): Expose[] {
                 .withCategory("config"),
         ),
         ...powerSensors(),
+        ...calibration(),
         dimmingPhase(),
         ...gen3Health(true),
     ];

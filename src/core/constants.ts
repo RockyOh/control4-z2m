@@ -562,6 +562,12 @@ export const QUIET_CHECKINS_OPTION = "quiet_checkins";
  * The paddle's own dimming stays the dimmer's.
  */
 export const DIMMING_CURVE_OPTION = "dimming_curve";
+/** /set key of a metered dimmer: the min / max calibration run (src/devices/calibrate.ts). */
+export const CALIBRATE_KEY = "calibrate";
+export const CALIBRATE_VALUES = ["measure", "measure_and_apply"] as const;
+export const CALIBRATION_KEY = "calibration";
+export const CALIBRATION_MIN_KEY = "calibration_min";
+export const CALIBRATION_MAX_KEY = "calibration_max";
 export const DIMMING_CURVES: Readonly<Record<string, number>> = {linear: 1, soft: 1.5, strong: 2};
 /**
  * Models of a family that is rebooted remotely whose own reboot is untested: no Reboot

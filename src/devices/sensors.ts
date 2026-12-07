@@ -139,6 +139,8 @@ export interface PowerReading {
 
 export class PowerSensor extends Poller {
     private lastTrigger = Number.NEGATIVE_INFINITY;
+    /** Called with each reading's watts (the calibration run listens). */
+    onReading: ((watts: number) => void) | undefined;
 
     constructor(dev: C4Device) {
         super(dev, 30_000, 20_000, "power_poll");
@@ -182,6 +184,7 @@ export class PowerSensor extends Poller {
         if (!r) return false;
         const {energyCount, ...values} = r;
         this.dev.publish({...values, energy: this.energy(energyCount)});
+        this.onReading?.(r.power);
         return true;
     }
 

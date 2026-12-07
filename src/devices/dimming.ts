@@ -88,6 +88,14 @@ export class LoadControl {
         return curveIn(level, this.options.curve?.() ?? 1);
     }
 
+    /** Put back the last-lit level (after a calibration run moved the load). */
+    rememberLevel(level: number): void {
+        this.dev.cancel(this.settleTimer);
+        this.settleTimer = undefined;
+        this.lastOnLevel = level;
+        this.dev.saveSetting("last_level", level);
+    }
+
     lastLevel(): number | undefined {
         return this.lastOnLevel ?? this.dev.setting<number>("last_level");
     }

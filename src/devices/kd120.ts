@@ -12,8 +12,9 @@
  * load's own c4.dmx.ls report does.
  */
 
-import {AUX_BUTTONS, BUTTON_BEHAVIOUR_NAMES, type ButtonBehaviour, KC_POSITIONS} from "../core/constants";
+import {AUX_BUTTONS, BUTTON_BEHAVIOUR_NAMES, type ButtonBehaviour, CALIBRATE_KEY, KC_POSITIONS} from "../core/constants";
 import type {C4Device, Payload, SetMeta} from "./base";
+import {Calibrator} from "./calibrate";
 import type {LoadControl, TvParams} from "./dimming";
 import {behaviourRead, DimmerLoad, type SettingRead, writeBehaviour} from "./gen3";
 import {Kc120277} from "./keypad";
@@ -32,6 +33,7 @@ export class Kd120 extends Kc120277 {
     /** Untested on a real one: no remote reboot until someone has watched one. */
     protected override readonly remoteReboot = false;
     readonly dimmer: DimmerLoad;
+    private cal: Calibrator | undefined;
 
     constructor(...args: ConstructorParameters<typeof C4Device>) {
         super(...args);
@@ -82,7 +84,15 @@ export class Kd120 extends Kc120277 {
         if (!this.pwr?.publishReading(fields.slice(3))) this.pwr?.pollSoon();
     }
 
+    /** The min / max calibration run (made on first use; it needs the power meter). */
+    calibrator(): Calibrator {
+        if (!this.pwr) throw new Error("no power meter");
+        this.cal ??= new Calibrator(this, this.dimmer.load, this.dimmer.tv, this.pwr);
+        return this.cal;
+    }
+
     override async setValue(key: string, value: unknown, meta: SetMeta): Promise<Payload | undefined> {
+        if (key === CALIBRATE_KEY) return this.calibrator().start(value);
         if (this.dimmer.handles(key)) return this.dimmer.set(key, value, meta);
         const m = POSITION_BEHAVIOUR.exec(key);
         if (m) return writeBehaviour(this, Number(m[1]) - 1, key, value);
