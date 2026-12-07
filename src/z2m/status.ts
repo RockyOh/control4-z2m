@@ -29,7 +29,9 @@ export type Problem =
     /** 5 sends in a row got no messageSent from herdsman (traffic.ts). */
     | "sends_failing"
     /** A router has not answered KEEPALIVE_WARN_AFTER keepalives in a row (link.ts): what is sent to it is lost. */
-    | "devices_unreachable";
+    | "devices_unreachable"
+    /** 15+ check-in replies a minute not delivered (runtime.ts congestion mode): the mesh is saturated. */
+    | "mesh_congested";
 
 /** A device keepalive cannot reach. */
 export interface UnreachableDevice {
@@ -54,6 +56,8 @@ export interface StatusInputs {
     traffic?: ("no_frames" | "sends_failing")[];
     /** How many devices keepalive cannot reach. */
     unreachable?: number;
+    /** The runtime is in congestion mode. */
+    congested?: boolean;
 }
 
 export interface InstanceStatus {
@@ -70,6 +74,10 @@ export interface InstanceStatus {
     traffic: {frame_check: "armed" | "off"; last_frame_s: number | null};
     /** The devices keepalive cannot reach, quietest first (devices_unreachable while there are any). */
     unreachable: UnreachableDevice[];
+    /** Check-in replies (counts since the start) and congestion mode. */
+    checkins?: Record<string, number | boolean | undefined>;
+    /** The network settings broadcast (SSCP): broadcasts sent, routers reporting other values. */
+    sscp?: {sent: number; mismatched: number};
 }
 
 export function problemsOf(s: StatusInputs): Problem[] {
@@ -81,6 +89,7 @@ export function problemsOf(s: StatusInputs): Problem[] {
     else if (s.converterApi !== s.runtimeApi) out.push("converter_api");
     out.push(...(s.traffic ?? []));
     if (s.unreachable) out.push("devices_unreachable");
+    if (s.congested) out.push("mesh_congested");
     return out;
 }
 

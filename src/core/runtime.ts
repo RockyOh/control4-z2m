@@ -157,6 +157,19 @@ export const REJOIN_REBOOT_JITTER = 30_000;
  */
 export const QUIET_IDENTITY_REFRESH = 60 * 60_000;
 
+/**
+ * Congestion mode. CONGESTION_ENTER undelivered check-in replies within CONGESTION_WINDOW
+ * (15 a minute) mean the mesh is saturated: every retry, address request, route refresh
+ * and keepalive poke then only adds load (pilot site 2026-12-06: ~90 undelivered replies a
+ * minute for hours). In congestion mode a check-in gets one reply and no retries, and the
+ * link sends no route refreshes or keepalive pokes and holds auto-reboots. It ends once
+ * CONGESTION_EXIT_WINDOW has passed with fewer than CONGESTION_EXIT undelivered replies.
+ */
+export const CONGESTION_WINDOW = 2 * 60_000;
+export const CONGESTION_ENTER = 30;
+export const CONGESTION_EXIT_WINDOW = 5 * 60_000;
+export const CONGESTION_EXIT = 25;
+
 /** A check-in, or the device polling for its controller: the identity it gets back is what keeps it ours. */
 const isCheckinSource = (source: string) => source === "read_attributes" || source.startsWith("model_report");
 
@@ -256,8 +269,12 @@ export class Runtime {
     private unknownTsn = 0;
     /** When each device last had the controller identity delivered. */
     private identityOkAt = new Map<string, number>();
-    /** Check-in replies: sent, left out (quiet_checkins, or a retry already under way), not delivered. */
-    readonly checkins = {answered: 0, quiet: 0, covered: 0, undelivered: 0};
+    /** Check-in replies: sent, left out (quiet_checkins, or a retry already under way), not delivered, retries left out (congestion). */
+    readonly checkins = {answered: 0, quiet: 0, covered: 0, undelivered: 0, retries_skipped: 0};
+    /** When check-in replies went undelivered, within CONGESTION_EXIT_WINDOW. */
+    private undeliveredAt: number[] = [];
+    /** Since when the mesh counts as congested (undefined: it doesn't). */
+    private congestedSince: number | undefined;
 
     constructor(readonly host: RuntimeHost) {
         const now = () => (host.now ? host.now() : Date.now());
@@ -270,9 +287,11 @@ export class Runtime {
             reachabilityChanged: () => host.statusChanged?.(),
             // With no frames coming through (or sends failing), every dimmer looks unreachable.
             rebootsHeld: () => {
+                if (this.congested()) return "the mesh is congested";
                 const raised = this.traffic.problems();
                 return raised.length ? `the instance reports ${raised.join(", ")}` : undefined;
             },
+            congested: () => this.congested(),
         });
         this.sscp = new Sscp({
             log: host.log,
@@ -570,8 +589,17 @@ export class Runtime {
         const sent = await this.transmitIdentity(ieee, source, read, urgent);
         if (!(sent instanceof Error)) return;
         this.checkins.undelivered++;
+        this.undeliveredAt.push(this.now());
         // Evidence for a device that stops answering (#60), and the reply must still arrive.
         const checkin = isCheckinSource(source);
+        if (this.congested()) {
+            // A retry, its route refresh and address request would only add to the load.
+            this.log.debug(
+                `Control4: ${this.host.friendlyName(ieee)}'s controller identity (${source}) was not delivered (${sent.message}); the mesh is congested, no retry`,
+            );
+            if (checkin) this.checkins.retries_skipped++;
+            return;
+        }
         this.log.info(
             `Control4: ${this.host.friendlyName(ieee)}'s controller identity (${source}) was not delivered (${sent.message})${checkin ? " - a Control4 device whose check-in goes unanswered treats its controller as lost; refreshing routes and trying again" : ""}`,
         );
@@ -641,6 +669,36 @@ export class Runtime {
         } finally {
             this.recovering.delete(ieee);
         }
+    }
+
+    /**
+     * Whether the mesh counts as congested now (CONGESTION_*): entered and left here, with a
+     * log line and a status change at each switch.
+     */
+    congested(): boolean {
+        const now = this.now();
+        while (this.undeliveredAt.length && now - this.undeliveredAt[0] > CONGESTION_EXIT_WINDOW) this.undeliveredAt.shift();
+        if (this.congestedSince === undefined) {
+            const recent = this.undeliveredAt.filter((t) => now - t <= CONGESTION_WINDOW).length;
+            if (recent < CONGESTION_ENTER) return false;
+            this.congestedSince = now;
+            this.log.warning(
+                `Control4: the mesh is congested (${recent} check-in replies not delivered in ${CONGESTION_WINDOW / 60_000} min) - no retries, route refreshes, keepalives or auto-reboots until it settles`,
+            );
+            this.host.statusChanged?.();
+            return true;
+        }
+        if (now - this.congestedSince < CONGESTION_EXIT_WINDOW || this.undeliveredAt.length >= CONGESTION_EXIT) return true;
+        const min = Math.round((now - this.congestedSince) / 60_000);
+        this.congestedSince = undefined;
+        this.log.info(`Control4: the mesh has settled after ${min} min of congestion - retries, route refreshes and keepalives are back`);
+        this.host.statusChanged?.();
+        return false;
+    }
+
+    /** Seconds the mesh has counted as congested, or undefined. */
+    congestedSeconds(): number | undefined {
+        return this.congested() && this.congestedSince !== undefined ? Math.round((this.now() - this.congestedSince) / 1000) : undefined;
     }
 
     /** Whether an undelivered check-in reply may ask the device for its address now (REDISCOVER_*); records it when it may. */

@@ -26,6 +26,11 @@ export const SEND_GAP_GLOBAL = 20;
  * of buffers"). A load command and the controller identity never wait for it.
  */
 export const TX_WINDOW = 4;
+/**
+ * Controller identities (urgent) in flight at once, on top of TX_WINDOW: they skip the
+ * window, but 85 devices checking in together must not all hit the radio at once.
+ */
+export const IDENTITY_WINDOW = 4;
 /** A frame still unconfirmed after this long gives its window slot back (it may be retrying, or its confirmation was lost). */
 export const TX_SLOT_HOLD_MAX = 3_000;
 const BACKLOG_WARN = 10_000;
@@ -60,7 +65,12 @@ export const AUTO_REBOOT_MAX_UNREACHABLE = 3;
 /** The same, for a device the extension reboots itself. */
 const AUTO_REBOOT_ADVICE = `commands to it are lost. It may still have power, work from its own buttons and check in every hour, but a press does not bring it back. The extension reboots it remotely (up to ${AUTO_REBOOT_MAX} times a day, an hour or more apart); if it stays unreachable, press its Reboot button or reboot it by hand (on a DIM1-Z, tap the top paddle 15 times), or cut its power.`;
 export const RETRY_DELAY = 2_000;
-export const MTORR_MIN_GAP = 60_000;
+/**
+ * The driver's own route refreshes, at most this often. Each is a broadcast every router
+ * repeats; the coordinator sends its own (Ember concentrator), and a Control4 controller
+ * refreshes every 300 s (Core5 capture 2026-12-06). Was 60 s.
+ */
+export const MTORR_MIN_GAP = 5 * 60_000;
 export const MTORR_RADIUS = 5;
 /** A queued state read waits this long first (the mesh is busy right after a start or a join). */
 export const STATE_READ_DELAY = 5_000;
@@ -108,6 +118,8 @@ export interface LinkHost {
     reachabilityChanged?(): void;
     /** Why automatic reboots are held on this instance now (a traffic alarm), if they are. */
     rebootsHeld?(): string | undefined;
+    /** The mesh is congested: no route refreshes and no keepalive pokes now (they only add load). */
+    congested?(): boolean;
 }
 
 /** A device keepalive cannot reach, and how long it has sent nothing direct (since the start, if never). */
@@ -156,6 +168,8 @@ export class Link {
     private wakeReads: (() => void) | undefined;
     /** Devices with a frame in the send window. */
     private inFlight = new Set<string>();
+    /** Of those, the ones whose frame is a controller identity (urgent). */
+    private urgentInFlight = new Set<string>();
     private waiting: {ieee: string; urgent: boolean; go: () => void; fail: (e: Error) => void}[] = [];
     /** Devices with a load command under way (sendWithRecovery): their frames skip the window. */
     private loadCommands = new Map<string, number>();
@@ -215,6 +229,7 @@ export class Link {
             held = false;
             clearTimeout(hold);
             this.inFlight.delete(ieee);
+            this.urgentInFlight.delete(ieee);
             this.pump();
         };
         try {
@@ -231,13 +246,15 @@ export class Link {
     private pump(): void {
         for (let i = 0; i < this.waiting.length; ) {
             const w = this.waiting[i];
-            const mayGo = !this.inFlight.has(w.ieee) && (w.urgent || this.loadCommands.has(w.ieee) || this.inFlight.size < TX_WINDOW);
+            const urgentGoes = w.urgent && this.urgentInFlight.size < IDENTITY_WINDOW;
+            const mayGo = !this.inFlight.has(w.ieee) && (urgentGoes || this.loadCommands.has(w.ieee) || this.inFlight.size < TX_WINDOW);
             if (!mayGo) {
                 i++;
                 continue;
             }
             this.waiting.splice(i, 1);
             this.inFlight.add(w.ieee);
+            if (urgentGoes) this.urgentInFlight.add(w.ieee);
             w.go();
         }
     }
@@ -488,6 +505,10 @@ export class Link {
     requestRouteRefresh(reason: string): void {
         const now = this.host.now();
         if (now - this.lastMtorr < MTORR_MIN_GAP) return;
+        if (this.host.congested?.()) {
+            this.host.log.debug(`Control4: route refresh skipped, the mesh is congested (${reason})`);
+            return;
+        }
         this.lastMtorr = now;
         this.mtorrs++;
         this.host.log.info(`Control4: route refresh (${reason})`);
@@ -538,7 +559,7 @@ export class Link {
         if (this.keepaliveTimer || this.stopped) return;
         const tick = async () => {
             try {
-                const todo = this.keepaliveCandidates();
+                const todo = this.host.congested?.() ? [] : this.keepaliveCandidates();
                 for (const dev of todo.slice(0, KEEPALIVE_MAX_PER_TICK)) {
                     if (this.stopped) return;
                     await this.poke(dev);

@@ -778,10 +778,13 @@ export default class Control4Extension {
                 converterApi: this.converter()?.api,
                 traffic: rt.traffic.problems(),
                 unreachable: unreachable.length,
+                congested: rt.congested(),
             }),
             totals: {...rt.link.totals(), route_refreshes: rt.link.summary().route_refreshes ?? 0, led_queue: rt.tx.stats().queued},
             traffic: {frame_check: rt.traffic.armed() ? "armed" : "off", last_frame_s: rt.traffic.lastFrameSeconds()},
             unreachable,
+            checkins: {...rt.checkins, congested: rt.congested(), congested_s: rt.congestedSeconds()},
+            sscp: {sent: rt.sscp.sent, mismatched: rt.sscp.mismatched.size},
         };
     }
 

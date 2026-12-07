@@ -2055,7 +2055,8 @@
     "converter_api",
     "no_frames",
     "sends_failing",
-    "devices_unreachable"
+    "devices_unreachable",
+    "mesh_congested"
   ],
   "events": [
     {

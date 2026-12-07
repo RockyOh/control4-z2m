@@ -1,6 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 
-import {Link, TX_SLOT_HOLD_MAX, TX_WINDOW} from "../src/core/link";
+import {IDENTITY_WINDOW, Link, TX_SLOT_HOLD_MAX, TX_WINDOW} from "../src/core/link";
 import {captureLogger, Rig, tick} from "./rig";
 
 // The send window: the coordinator's NCP holds every unicast until its APS ack.
@@ -77,6 +77,16 @@ describe("send window", () => {
         await tick(100);
         expect(started).toEqual(["led0", "led1", "led2", "led3", "load"]);
         void load.catch(() => undefined);
+    });
+
+    it(`keeps at most ${IDENTITY_WINDOW} controller identities in flight past a full window`, async () => {
+        for (let i = 0; i < TX_WINDOW; i++) send(dev(i), `led${i}`);
+        const ids = Array.from({length: IDENTITY_WINDOW + 2}, (_, i) => send(dev(20 + i), `id${i}`, true));
+        await tick(500);
+        expect(started.filter((s) => s.startsWith("id"))).toEqual(["id0", "id1", "id2", "id3"]);
+        ids[0].confirm();
+        await tick(100);
+        expect(started.filter((s) => s.startsWith("id"))).toEqual(["id0", "id1", "id2", "id3", "id4"]);
     });
 
     it("lets an urgent frame (the controller identity) past a full window", async () => {
