@@ -157,6 +157,7 @@ const REMOTE_KEYS = [
     "active_source",
     "set_room_info",
     "show_list",
+    "show_gauge",
     "close_list",
     "display_message",
     "display_icon",

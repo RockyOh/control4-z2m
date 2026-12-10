@@ -590,6 +590,8 @@ export class Remote extends C4Device {
                 else await this.displayMessage(text, Number(this.setting<number>("display_icon", DM_DEFAULT_ICON)) & 0xff);
                 return {display_message: text};
             }
+            case "show_gauge":
+                throw new Error("show_gauge: only the SR260 has the volume overlay");
             case "display_icon": {
                 const icon = Math.round(toNumber(value, 0, 255));
                 this.saveSetting(key, icon);
@@ -691,7 +693,31 @@ export class Sr260 extends Remote {
         }
     }
 
+    /**
+     * The volume bar: `c4.ln.sc 0a 0 64 <value> "<label>"`, drawn under the two LCD rows (which stay
+     * readable) and cleared by the remote itself, so no `le` follows. `value` is 0..100. Seen on the wire
+     * from a Control4 director (flag 0a, min 0, max 0x64); a third-party sender is untested on hardware.
+     */
+    async showGauge(value: number, label: string): Promise<void> {
+        const pct = Math.max(0, Math.min(100, Math.round(value)));
+        const text = fitLcd((s) => `0i${SEQ0} c4.ln.sc 0a 0 64 ${pct.toString(16).padStart(2, "0")} "${s}"`, sanitize(label));
+        await this.sendText(`0i${hex4(this.nextSeq())} c4.ln.sc 0a 0 64 ${pct.toString(16).padStart(2, "0")} "${text}"`);
+    }
+
     override async setValue(key: string, value: unknown, meta: SetMeta): Promise<Payload | undefined> {
+        if (key === "show_gauge") {
+            const obj = value && typeof value === "object" ? (value as Record<string, unknown>) : {value};
+            const level = Number(obj.value);
+            if (!Number.isFinite(level)) throw new Error("show_gauge: value must be a number 0..100");
+            if (this.holdForWake("volume bar")) return undefined;
+            try {
+                await this.showGauge(level, String(obj.label ?? "Volume"));
+            } catch (error) {
+                if (!isDeliveryFailure(error)) throw error;
+                this.log.warning(`Control4 ${this.name}: volume bar undelivered - the remote is probably asleep`);
+            }
+            return undefined;
+        }
         if (key === "text_color") {
             const byte = rgb332(value); // throws on what isn't a colour, keeping the saved one
             this.saveSetting("text_color_byte", byte);

@@ -46,6 +46,13 @@ var MODELS = [
   { family: "outlet_dimmer", model: "LOZ-5D1-W", aliases: ["loz-5d1-w", "LOZ-5D1-W"], description: "Dual dimmable outlet (untested)" },
   // Checks in as c4:control4_light:C4-V-ROSW120 (bharat's converter, fw 1.1.59); untested here.
   { family: "rosw120", model: "C4-V-ROSW120", aliases: ["C4-V-ROSW120"], description: "Receptacle outlet switch (untested)" },
+  // The "Essential" line: their own board, not the Gen3 one (src/devices/essential.ts). Tested on hardware 2026-12-04.
+  { family: "vsw120277", model: "C4-V-SW120277", aliases: ["C4-V-SW120277"], description: "Essential on/off switch" },
+  { family: "vfpd120", model: "C4-V-FPD120", aliases: ["C4-V-FPD120"], description: "Essential forward phase dimmer" },
+  // Same board and Gets as the C4-V-FPD120, one button (read-only checks 2026-12-05).
+  { family: "vodim120", model: "C4-V-ODIM120", aliases: ["C4-V-ODIM120"], description: "Essential plug-in outlet dimmer" },
+  // Same Essential board and Gets as the C4-V-SW120277, one button like the ODIM120 (join + Gets 2026-12-07, fw 1.1.59).
+  { family: "voosw120", model: "C4-V-OOSW120", aliases: ["C4-V-OOSW120"], description: "Essential outdoor outlet switch" },
   {
     family: "kc120277",
     model: "C4-KC120277",
@@ -168,6 +175,7 @@ var FAN_BUTTONS = {
 };
 var DM_BUTTONS = { 0: "button_1", 1: "button_2" };
 var OUTLET_BUTTONS = { 0: "outlet_1", 1: "outlet_2" };
+var SWITCHED_OUTLET_BUTTONS = { 0: "outlet_2", 1: "outlet_1" };
 var KP_BUTTON_IDS = { kp2: [0, 2], kp3: [0, 1, 2], kp6: [0, 1, 2, 3, 4, 5] };
 function keypadButtonsOf(ids) {
   return Object.fromEntries(ids.map((id, i) => [id, `button_${i + 1}`]));
@@ -350,6 +358,14 @@ var COLD_START_LEVEL_KEY = "cold_start_level";
 var COLD_START_TIME_KEY = "cold_start_time";
 var REBOOT_KEY = "reboot";
 var AUTO_REBOOT_OPTION = "auto_reboot";
+var QUIET_CHECKINS_OPTION = "quiet_checkins";
+var DIMMING_CURVE_OPTION = "dimming_curve";
+var CALIBRATE_KEY = "calibrate";
+var CALIBRATE_VALUES = ["measure", "measure_and_apply", "apply_last"];
+var CALIBRATION_KEY = "calibration";
+var CALIBRATION_MIN_KEY = "calibration_min";
+var CALIBRATION_MAX_KEY = "calibration_max";
+var DIMMING_CURVES = { linear: 1, soft: 1.5, strong: 2 };
 var REBOOT_UNTESTED = /* @__PURE__ */ new Set(["C4-FPD120"]);
 var DIM1Z_FACTORY = { min_brightness: 0, hold_ramp_up: 5e3, hold_ramp_down: 5e3 };
 var COLD_START_PARAMS = [
@@ -382,6 +398,12 @@ var PADDLE_HALVES = [
   { half: "top", wire: 1, slot: 1, factory: "load_on" },
   { half: "bottom", wire: 5, slot: 4, factory: "load_off" }
 ];
+var ESSENTIAL_HALVES = [
+  { half: "top", wire: 0, factory: "load_on" },
+  { half: "bottom", wire: 1, factory: "load_off" }
+];
+var ESSENTIAL_OUTLET_BUTTON = { name: "button_1", wire: 0, factory: "toggle", key: "button_behaviour" };
+var ESSENTIAL_BEHAVIOURS = ["load_on", "load_off", "toggle", "event_only"];
 var TX_POWER_MIN = -8;
 var TX_POWER_MAX = 2;
 var Z2IO_MODES = {
@@ -393,6 +415,134 @@ var Z2IO_MODES = {
 };
 var Z2IO_DEFAULT_MODE = 2;
 var ENERGY_WH_PER_COUNT = 1.27;
+
+// src/core/sscp.ts
+var SSCP_PROFILE = 49757;
+var SSCP_CLUSTER = 1;
+var SSCP_ENDPOINT = 196;
+var SSCP_BROADCAST = 65533;
+var ATTR_ANNOUNCE_WINDOW = 1;
+var ATTR_MTORR_PERIOD = 2;
+var ATTR_CONTROLLER_COUNT = 3;
+var ATTR_SSCP_CHANNEL = 12;
+var SSCP_ANNOUNCE_WINDOW = 291;
+var SSCP_MTORR_PERIOD = 300;
+var SSCP_CONTROLLER_COUNT = 1;
+var SSCP_START_DELAY = 3e4;
+var SSCP_START_JITTER = 1e4;
+var SSCP_REPEAT_GAP = 1e3;
+var SSCP_CHANNEL_RETRY = 3e4;
+var SSCP_RESEND_GAP = 10 * 6e4;
+function buildSscpFrame(tsn, channel, announceWindow = SSCP_ANNOUNCE_WINDOW, mtorrPeriod = SSCP_MTORR_PERIOD) {
+  return Buffer.from([
+    16,
+    tsn & 255,
+    5,
+    ATTR_CONTROLLER_COUNT & 255,
+    ATTR_CONTROLLER_COUNT >> 8,
+    32,
+    SSCP_CONTROLLER_COUNT,
+    ATTR_MTORR_PERIOD & 255,
+    ATTR_MTORR_PERIOD >> 8,
+    33,
+    mtorrPeriod & 255,
+    mtorrPeriod >> 8 & 255,
+    ATTR_ANNOUNCE_WINDOW & 255,
+    ATTR_ANNOUNCE_WINDOW >> 8,
+    33,
+    announceWindow & 255,
+    announceWindow >> 8 & 255,
+    ATTR_SSCP_CHANNEL & 255,
+    ATTR_SSCP_CHANNEL >> 8,
+    32,
+    channel & 255
+  ]);
+}
+function sscpOutFrame(tsn, channel) {
+  return { profile: SSCP_PROFILE, cluster: SSCP_CLUSTER, srcEp: SSCP_ENDPOINT, dstEp: SSCP_ENDPOINT, data: buildSscpFrame(tsn, channel) };
+}
+function sscpReport(attrs) {
+  const aw = attrs.get(ATTR_ANNOUNCE_WINDOW);
+  const mtorr = attrs.get(ATTR_MTORR_PERIOD);
+  const channel = attrs.get(ATTR_SSCP_CHANNEL);
+  if (typeof aw !== "number" || typeof mtorr !== "number" || typeof channel !== "number") return void 0;
+  return { announceWindow: aw, mtorrPeriod: mtorr, channel };
+}
+var Sscp = class {
+  constructor(host) {
+    this.host = host;
+  }
+  host;
+  tsn = 0;
+  timer;
+  stopped = false;
+  lastSent = Number.NEGATIVE_INFINITY;
+  pending = false;
+  sent = 0;
+  /** Devices whose last settings report differed from what we broadcast. */
+  mismatched = /* @__PURE__ */ new Set();
+  start() {
+    this.stopped = false;
+    this.schedule(SSCP_START_DELAY + Math.random() * SSCP_START_JITTER, "start");
+  }
+  stop() {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.timer = void 0;
+  }
+  /** A device's settings report: a device that got other values asks for a new broadcast. */
+  onReport(ieee, got) {
+    const channel = this.host.channel();
+    const ok = got.announceWindow === SSCP_ANNOUNCE_WINDOW && got.mtorrPeriod === SSCP_MTORR_PERIOD && (channel === void 0 || got.channel === channel);
+    if (ok) {
+      this.mismatched.delete(ieee);
+      return;
+    }
+    this.mismatched.add(ieee);
+    if (!this.host.enabled() || this.pending) return;
+    const wait2 = this.lastSent + SSCP_RESEND_GAP - this.host.now();
+    this.host.log.info(
+      `Control4: ${this.host.friendlyName(ieee)} reports announce window ${got.announceWindow} s, route refresh ${got.mtorrPeriod} s, channel ${got.channel} - broadcasting the network settings again${wait2 > 0 ? ` in ${Math.ceil(wait2 / 6e4)} min` : ""}`
+    );
+    this.schedule(Math.max(0, wait2), "device report");
+  }
+  schedule(ms, why) {
+    if (this.stopped) return;
+    this.pending = true;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.send(why), ms);
+    this.timer.unref?.();
+  }
+  async send(why) {
+    this.pending = false;
+    if (this.stopped || !this.host.enabled()) return;
+    const channel = this.host.channel();
+    if (channel === void 0) {
+      this.host.log.debug("Control4: network settings (SSCP) wait for the network's channel");
+      this.schedule(SSCP_CHANNEL_RETRY, why);
+      return;
+    }
+    this.lastSent = this.host.now();
+    for (let i = 0; i < 2; i++) {
+      if (i)
+        await new Promise((r) => {
+          const t = setTimeout(r, SSCP_REPEAT_GAP);
+          t.unref?.();
+        });
+      if (this.stopped) return;
+      this.tsn = this.tsn + 1 & 255;
+      const ok = await this.host.broadcast(sscpOutFrame(this.tsn, channel)).catch((error) => {
+        this.host.log.debug(`Control4: network settings broadcast failed: ${error}`);
+        return false;
+      });
+      if (!ok) return;
+      this.sent++;
+    }
+    this.host.log.info(
+      `Control4: broadcast the network settings (${why}): check in within ${SSCP_ANNOUNCE_WINDOW} s, route refresh every ${SSCP_MTORR_PERIOD} s, channel ${channel}`
+    );
+  }
+};
 
 // src/core/protocol.ts
 function buildFrame(text) {
@@ -561,7 +711,7 @@ function parseReadAttributes(payload) {
 var IDENTITY_ATTRS = [8, 9, 10];
 var ATTR_CHANNEL = 12;
 var ATTR_TIMER = 1;
-var TIMER_VALUE = 600;
+var TIMER_VALUE = SSCP_ANNOUNCE_WINDOW;
 function isZigbeeChannel(channel) {
   return Number.isInteger(channel) && channel >= 11 && channel <= 26;
 }
@@ -2374,6 +2524,7 @@ var DeliveryError = class extends Error {
   reason;
 };
 var OUTGOING_DIRECT = 0;
+var OUTGOING_BROADCAST = 6;
 var APS_RETRY = 64;
 var APS_ENABLE_ROUTE_DISCOVERY = 256;
 var APS_ENABLE_ADDRESS_DISCOVERY = 4096;
@@ -2534,6 +2685,29 @@ var EmberTransport = class {
     else await run();
     if (sent) await sent;
   }
+  async broadcast(destination, frame2) {
+    const apsFrame = {
+      profileId: frame2.profile,
+      clusterId: frame2.cluster,
+      sourceEndpoint: frame2.srcEp,
+      destinationEndpoint: frame2.dstEp,
+      options: 0,
+      groupId: 0,
+      sequence: 0
+    };
+    let status = -1;
+    const run = async () => {
+      try {
+        [status] = await this.ezsp.send(OUTGOING_BROADCAST, destination, apsFrame, frame2.data, 0, 0);
+      } catch (error) {
+        this.log.debug(`Control4 broadcast to 0x${destination.toString(16)} raised ${error}`);
+      }
+    };
+    const queue = this.adapter.queue;
+    if (queue && typeof queue.execute === "function") await queue.execute(run, destination);
+    else await run();
+    return status === SL_OK;
+  }
   async mtorr(radius) {
     if (typeof this.ezsp.ezspSendManyToOneRouteRequest !== "function") return false;
     try {
@@ -2645,6 +2819,28 @@ var EzspTransport = class {
     else await run();
     if (sent) await sent;
   }
+  async broadcast(destination, frame2) {
+    if (typeof this.driver.ezsp?.sendBroadcast !== "function") return false;
+    let ok = false;
+    const run = async () => {
+      this.follow();
+      const aps = this.driver.makeApsFrame(frame2.cluster, true);
+      aps.profileId = frame2.profile;
+      aps.sourceEndpoint = frame2.srcEp;
+      aps.destinationEndpoint = frame2.dstEp;
+      aps.options = 0;
+      try {
+        const res = await this.driver.ezsp.sendBroadcast(destination, aps, aps.sequence & 255, frame2.data);
+        ok = (res?.status ?? res) === EMBER_SUCCESS;
+      } catch (error) {
+        this.log.debug(`Control4 broadcast to 0x${destination.toString(16)} raised ${error}`);
+      }
+    };
+    const queue = this.adapter.queue;
+    if (queue && typeof queue.execute === "function") await queue.execute(run, destination);
+    else await run();
+    return ok;
+  }
   async mtorr(radius) {
     try {
       const res = await this.driver.ezsp.execCommand("sendManyToOneRouteRequest", { concentratorType: HIGH_RAM_CONCENTRATOR, radius });
@@ -2660,6 +2856,7 @@ var EzspTransport = class {
 var SEND_GAP_DEVICE = 40;
 var SEND_GAP_GLOBAL = 20;
 var TX_WINDOW = 4;
+var IDENTITY_WINDOW = 4;
 var TX_SLOT_HOLD_MAX = 3e3;
 var BACKLOG_WARN = 1e4;
 var GET_TIMEOUT = 6e3;
@@ -2678,7 +2875,7 @@ var AUTO_REBOOT_INSTANCE_GAP = 6e4;
 var AUTO_REBOOT_MAX_UNREACHABLE = 3;
 var AUTO_REBOOT_ADVICE = `commands to it are lost. It may still have power, work from its own buttons and check in every hour, but a press does not bring it back. The extension reboots it remotely (up to ${AUTO_REBOOT_MAX} times a day, an hour or more apart); if it stays unreachable, press its Reboot button or reboot it by hand (on a DIM1-Z, tap the top paddle 15 times), or cut its power.`;
 var RETRY_DELAY = 2e3;
-var MTORR_MIN_GAP = 6e4;
+var MTORR_MIN_GAP = 5 * 6e4;
 var MTORR_RADIUS = 5;
 var STATE_READ_DELAY = 5e3;
 var STATE_READ_GAP = 250;
@@ -2724,6 +2921,8 @@ var Link = class {
   wakeReads;
   /** Devices with a frame in the send window. */
   inFlight = /* @__PURE__ */ new Set();
+  /** Of those, the ones whose frame is a controller identity (urgent). */
+  urgentInFlight = /* @__PURE__ */ new Set();
   waiting = [];
   /** Devices with a load command under way (sendWithRecovery): their frames skip the window. */
   loadCommands = /* @__PURE__ */ new Map();
@@ -2774,6 +2973,7 @@ var Link = class {
       held = false;
       clearTimeout(hold);
       this.inFlight.delete(ieee);
+      this.urgentInFlight.delete(ieee);
       this.pump();
     };
     try {
@@ -2789,13 +2989,15 @@ var Link = class {
   pump() {
     for (let i = 0; i < this.waiting.length; ) {
       const w = this.waiting[i];
-      const mayGo = !this.inFlight.has(w.ieee) && (w.urgent || this.loadCommands.has(w.ieee) || this.inFlight.size < TX_WINDOW);
+      const urgentGoes = w.urgent && this.urgentInFlight.size < IDENTITY_WINDOW;
+      const mayGo = !this.inFlight.has(w.ieee) && (urgentGoes || this.loadCommands.has(w.ieee) || this.inFlight.size < TX_WINDOW);
       if (!mayGo) {
         i++;
         continue;
       }
       this.waiting.splice(i, 1);
       this.inFlight.add(w.ieee);
+      if (urgentGoes) this.urgentInFlight.add(w.ieee);
       w.go();
     }
   }
@@ -3017,6 +3219,10 @@ var Link = class {
   requestRouteRefresh(reason) {
     const now = this.host.now();
     if (now - this.lastMtorr < MTORR_MIN_GAP) return;
+    if (this.host.congested?.()) {
+      this.host.log.debug(`Control4: route refresh skipped, the mesh is congested (${reason})`);
+      return;
+    }
     this.lastMtorr = now;
     this.mtorrs++;
     this.host.log.info(`Control4: route refresh (${reason})`);
@@ -3061,7 +3267,7 @@ var Link = class {
     if (this.keepaliveTimer || this.stopped) return;
     const tick = async () => {
       try {
-        const todo = this.keepaliveCandidates();
+        const todo = this.host.congested?.() ? [] : this.keepaliveCandidates();
         for (const dev of todo.slice(0, KEEPALIVE_MAX_PER_TICK)) {
           if (this.stopped) return;
           await this.poke(dev);
@@ -3286,6 +3492,8 @@ var LoadControl = class {
   options;
   settleTimer;
   lastOnLevel;
+  /** The last level asked for and the device level it went out as (dimming curve). */
+  lastSent;
   onTransition() {
     return Number(this.dev.setting(ON_TRANSITION_KEY, DEFAULT_ON_TRANSITION));
   }
@@ -3302,6 +3510,22 @@ var LoadControl = class {
       this.dev.saveSetting("last_level", level);
     });
   }
+  /**
+   * A device level (0-254) as the level to publish: through the dimming curve backwards,
+   * or the level asked for when it is the level we sent (no rounding drift).
+   */
+  reported(level) {
+    if (level <= 0) return 0;
+    if (this.lastSent && this.lastSent.sent === level) return this.lastSent.asked;
+    return curveIn(level, this.options.curve?.() ?? 1);
+  }
+  /** Put back the last-lit level (after a calibration run moved the load). */
+  rememberLevel(level) {
+    this.dev.cancel(this.settleTimer);
+    this.settleTimer = void 0;
+    this.lastOnLevel = level;
+    this.dev.saveSetting("last_level", level);
+  }
   lastLevel() {
     return this.lastOnLevel ?? this.dev.setting("last_level");
   }
@@ -3316,7 +3540,8 @@ var LoadControl = class {
   async moveTo(level, transitionSeconds) {
     const dev = this.dev;
     const tenths = Math.round(transitionSeconds * 10);
-    dev.log.debug(`Control4 ${dev.name} -> ZCL move_to_level_with_on_off level=${level} transition=${tenths / 10}s`);
+    const wire = this.options.zclLevelPercent ? zclPercent(level) : level;
+    dev.log.debug(`Control4 ${dev.name} -> ZCL move_to_level_with_on_off level=${wire} transition=${tenths / 10}s`);
     this.options.onMove?.(tenths / 10, level);
     try {
       await dev.ctx.link.sendWithRecovery(
@@ -3326,7 +3551,7 @@ var LoadControl = class {
           cluster: CLUSTER_LEVEL,
           srcEp: 1,
           dstEp: 1,
-          data: moveToLevelWithOnOff(dev.nextTsn(), level, tenths)
+          data: moveToLevelWithOnOff(dev.nextTsn(), wire, tenths)
         }),
         "level command"
       );
@@ -3393,8 +3618,16 @@ var LoadControl = class {
       return { state: "OFF" };
     }
     let level = brightness !== void 0 && brightness > 0 ? brightness : this.onLevel();
-    if (fadeFor(level)) level = await this.fadeTo(level, transitionOverride);
-    else await this.moveTo(level, Math.max(transitionOverride ?? this.onTransition(), this.options.minOnTransition ?? 0));
+    const exponent = this.options.curve?.() ?? 1;
+    const sent = curveOut(level, exponent);
+    this.lastSent = { asked: level, sent };
+    if (fadeFor(sent)) {
+      const got = await this.fadeTo(sent, transitionOverride);
+      if (got !== sent) {
+        level = curveIn(got, exponent);
+        this.lastSent = { asked: level, sent: got };
+      }
+    } else await this.moveTo(sent, Math.max(transitionOverride ?? this.onTransition(), this.options.minOnTransition ?? 0));
     if (!dimmable) return { state: "ON" };
     return { state: "ON", brightness: level };
   }
@@ -3439,6 +3672,24 @@ var LoadControl = class {
     return { [key]: seconds };
   }
 };
+var CURVE_FLOOR = 3;
+function curveOut(level, exponent) {
+  if (level <= 0) return 0;
+  if (exponent === 1) return level;
+  return Math.max(CURVE_FLOOR, Math.min(254, Math.round(254 * (level / 254) ** exponent)));
+}
+function curveIn(level, exponent) {
+  if (level <= 0) return 0;
+  if (exponent === 1) return level;
+  return Math.max(1, Math.min(254, Math.round(254 * (level / 254) ** (1 / exponent))));
+}
+function curveExponent(value) {
+  return DIMMING_CURVES[String(value ?? "linear")] ?? 1;
+}
+function zclPercent(level) {
+  if (level <= 0) return 0;
+  return Math.max(1, Math.min(100, Math.round(level * 100 / 254)));
+}
 function reportedLevel(level) {
   return pctToBrightness(Math.floor(level * 100 / 255));
 }
@@ -3809,6 +4060,8 @@ var ENERGY_RAW_KEY = "energy_raw";
 var ENERGY_OFFSET_KEY = "energy_offset";
 var PowerSensor = class _PowerSensor extends Poller {
   lastTrigger = Number.NEGATIVE_INFINITY;
+  /** Called with each reading's watts (the calibration run listens). */
+  onReading;
   constructor(dev) {
     super(dev, 3e4, 2e4, "power_poll");
   }
@@ -3847,6 +4100,7 @@ var PowerSensor = class _PowerSensor extends Poller {
     if (!r) return false;
     const { energyCount, ...values } = r;
     this.dev.publish({ ...values, energy: this.energy(energyCount) });
+    this.onReading?.(r.power);
     return true;
   }
   accept(fields) {
@@ -4445,10 +4699,14 @@ var Fs1z = class extends DmDevice {
   }
 };
 var OUTLET_ENDPOINTS = { l1: 0, l2: 1 };
+var SWITCHED_OUTLET_ENDPOINTS = { l1: 1, l2: 0 };
+var SWITCHED_OUTLET_BY_INDEX = { 1: "l1", 0: "l2" };
 var Outlet = class extends DmxDevice {
-  buttons = OUTLET_BUTTONS;
+  buttons = SWITCHED_OUTLET_BUTTONS;
+  /** Publish the state of the device's outlet index `idx` under its labelled endpoint. */
   publishOutlet(idx, on) {
-    if (idx === 0 || idx === 1) this.publish({ [`state_l${idx + 1}`]: on ? "ON" : "OFF" });
+    const ep = SWITCHED_OUTLET_BY_INDEX[idx];
+    if (ep) this.publish({ [`state_${ep}`]: on ? "ON" : "OFF" });
   }
   onAnnounce(ns, data) {
     if (ns === "c4.dm.tc") {
@@ -4462,6 +4720,8 @@ var Outlet = class extends DmxDevice {
   syncClick(id, count2) {
     this.publishOutlet(id, count2 === 1);
   }
+  // The single-level reports (network level, EP198 on/off) are taken as the device's
+  // index 0, which is the outlet labelled 2.
   onNetworkLevel(value) {
     this.publishOutlet(0, value > 0);
   }
@@ -4472,7 +4732,7 @@ var Outlet = class extends DmxDevice {
   async setValue(key, value, meta) {
     if (key === "state") {
       const ep = meta.endpoint ?? "l1";
-      const idx = OUTLET_ENDPOINTS[ep];
+      const idx = SWITCHED_OUTLET_ENDPOINTS[ep];
       if (idx === void 0) throw new Error(`unknown outlet '${ep}'`);
       let s = String(value).toUpperCase();
       if (s === "TOGGLE") s = String(this.state()[`state_${ep}`] ?? "OFF").toUpperCase() === "ON" ? "OFF" : "ON";
@@ -4486,6 +4746,149 @@ var Outlet = class extends DmxDevice {
     if (key.startsWith("state")) {
       for (const idx of [0, 1]) await this.sendText(`0g${hex4(this.nextSeq())} c4.dm.tv ${hex2(idx)} 00`);
     }
+  }
+};
+
+// src/devices/calibrate.ts
+var CALIBRATION_STEPS = [1, 2, 3, 5, 8, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 70, 80, 90, 100];
+var STEP_SETTLE = 2500;
+var READ_TIMEOUT = 4e3;
+var MAX_SHARE = 0.97;
+var MIN_SHARE = 0.05;
+var MIN_FULL_WATTS = 4;
+function analyse(points) {
+  if (points.length === 0) return void 0;
+  const full = Math.max(...points.map(([, w]) => w));
+  if (full < MIN_FULL_WATTS) return void 0;
+  const sorted = [...points].sort((a, b) => a[0] - b[0]);
+  const max = sorted.find(([, w]) => w >= MAX_SHARE * full)?.[0] ?? 100;
+  let afterDropout;
+  for (const [pct, w] of sorted) {
+    if (pct >= max) break;
+    if (w <= 0) afterDropout = sorted.find(([p, x]) => p > pct && x > 0)?.[0] ?? pct;
+  }
+  const share = sorted.find(([, w]) => w >= MIN_SHARE * full)?.[0] ?? 1;
+  const min = Math.min(afterDropout ?? share, Math.max(1, max - 10));
+  return { min, max: max >= 95 ? 100 : max, full };
+}
+function summary(points, result) {
+  const table = points.map(([p, w]) => `${p}:${w}`).join(" ");
+  const head = result ? `min ${result.min} max ${result.max} full ${result.full}W` : "load too small to measure";
+  return `${head} | ${table}`.slice(0, 250);
+}
+var Calibrator = class {
+  constructor(dev, load, tv, pwr) {
+    this.dev = dev;
+    this.load = load;
+    this.tv = tv;
+    this.pwr = pwr;
+    pwr.onReading = (watts) => {
+      const w = this.waiter;
+      this.waiter = void 0;
+      w?.(watts);
+    };
+  }
+  dev;
+  load;
+  tv;
+  pwr;
+  running = false;
+  waiter;
+  /** /set calibrate: starts a run in the background (one at a time), or applies the last result. */
+  async start(value) {
+    const mode = String(value);
+    if (!CALIBRATE_VALUES.includes(mode)) throw new Error(`calibrate must be one of ${CALIBRATE_VALUES.join(", ")}`);
+    if (this.running) return { [CALIBRATION_KEY]: "already running" };
+    if (mode === "apply_last") return this.applyLast();
+    this.running = true;
+    this.dev.spawn(this.run(mode === "measure_and_apply").finally(() => this.running = false));
+    return { [CALIBRATION_KEY]: "running" };
+  }
+  /** Write the last run's min / max to the dimmer. */
+  async applyLast() {
+    const min = this.dev.setting(CALIBRATION_MIN_KEY);
+    const max = this.dev.setting(CALIBRATION_MAX_KEY);
+    if (typeof min !== "number" || typeof max !== "number") throw new Error("no calibration result yet: run measure first");
+    await this.tv.set("min_brightness", min);
+    await this.tv.set("max_brightness", max);
+    this.dev.log.info(`Control4 ${this.dev.name}: applied the last calibration: min ${min}, max ${max}`);
+    return { min_brightness: min, max_brightness: max };
+  }
+  /** One step: the load to pct, settled, its power read. */
+  async step(pct, points) {
+    if (!this.dev.alive) throw new Error("stopped");
+    await this.load.moveTo(pctToBrightness(pct), 0);
+    await this.dev.sleep(STEP_SETTLE);
+    const w = await this.readWatts();
+    if (w !== void 0) points.push([pct, w]);
+    return w;
+  }
+  /** The next power reading (a poll is sent); undefined if none comes in time. */
+  async readWatts() {
+    let got;
+    const done = new Promise((resolve) => {
+      this.waiter = (w) => {
+        got = w;
+        resolve();
+      };
+    });
+    await this.pwr.pollOnce();
+    await Promise.race([done, this.dev.sleep(READ_TIMEOUT)]);
+    this.waiter = void 0;
+    return got;
+  }
+  async run(apply) {
+    const dev = this.dev;
+    const saved = {
+      min: this.tv.value("min_brightness"),
+      max: this.tv.value("max_brightness"),
+      on: dev.isOn(),
+      brightness: Number(dev.state().brightness) || void 0,
+      last: dev.setting("last_level")
+    };
+    const points = [];
+    let result;
+    let failed;
+    dev.log.info(`Control4 ${dev.name}: calibrating min / max brightness (${apply ? "measure and apply" : "measure"})`);
+    try {
+      await this.tv.set("min_brightness", 1);
+      await this.tv.set("max_brightness", 100);
+      for (const pct of CALIBRATION_STEPS) await this.step(pct, points);
+      const lit = points.findIndex(([, w]) => w > 0);
+      if (lit > 0 && points[lit - 1][1] <= 0) {
+        for (let pct = points[lit - 1][0] + 1; pct < points[lit][0]; pct++) {
+          const w = await this.step(pct, points);
+          if (w !== void 0 && w > 0) break;
+        }
+        points.sort((a, b) => a[0] - b[0]);
+      }
+      result = analyse(points);
+      if (result) {
+        dev.saveSetting(CALIBRATION_MIN_KEY, result.min);
+        dev.saveSetting(CALIBRATION_MAX_KEY, result.max);
+      }
+    } catch (error) {
+      failed = error?.message ?? String(error);
+    } finally {
+      const min = apply && result ? result.min : saved.min;
+      const max = apply && result ? result.max : saved.max;
+      await this.restore(min, max, saved).catch((error) => dev.log.warning(`Control4 ${dev.name}: calibration restore failed: ${error}`));
+    }
+    const text = failed ? `failed: ${failed}` : summary(points, result);
+    dev.log.info(`Control4 ${dev.name}: calibration ${text}`);
+    dev.publish({
+      [CALIBRATION_KEY]: text,
+      [CALIBRATION_MIN_KEY]: result?.min ?? null,
+      [CALIBRATION_MAX_KEY]: result?.max ?? null,
+      ...apply && result ? { min_brightness: result.min, max_brightness: result.max } : {}
+    });
+  }
+  async restore(min, max, saved) {
+    await this.tv.set("min_brightness", min);
+    await this.tv.set("max_brightness", max);
+    if (saved.on) await this.load.set({ message: { state: "ON", brightness: saved.brightness, transition: 0 } }, true);
+    else await this.load.moveTo(0, 0);
+    if (saved.last !== void 0) this.load.rememberLevel(saved.last);
   }
 };
 
@@ -4969,7 +5372,7 @@ var LOAD_KEYS = /* @__PURE__ */ new Set([
   "set_on_off_ramps"
 ]);
 var DimmerLoad = class {
-  constructor(dev) {
+  constructor(dev, options = {}) {
     this.dev = dev;
     this.hold = new FadeHold(dev, APD_FADE_SETTLE, {
       apply: (level) => this.applyLevel(level),
@@ -4984,7 +5387,9 @@ var DimmerLoad = class {
       clampPct: (pct) => this.tv.clampPct(pct),
       liveLevel: () => this.hold.current(),
       // A turn-on from off with a cold start set keeps the cold start (as on the DIM1-Z).
-      fadeAllowed: (level) => level <= 0 || dev.isOn() || this.tv.value("cold_start_level") <= 0
+      fadeAllowed: (level) => level <= 0 || dev.isOn() || this.tv.value("cold_start_level") <= 0,
+      zclLevelPercent: options.zclLevelPercent,
+      curve: () => curveExponent(dev.option(DIMMING_CURVE_OPTION))
     });
   }
   dev;
@@ -5041,13 +5446,19 @@ var DimmerLoad = class {
    * level, published as the light's state. False when it carried none.
    */
   onLightState(fields) {
-    const pct = parseHex(fields[2]);
+    return this.onLevelPct(fields[2]);
+  }
+  /** A level report in percent (hex): `c4.dmx.ls` field 2, or the Essential dimmer's `c4.dmx.tc 00 <level %>`. */
+  onLevelPct(hex) {
+    const pct = parseHex(hex);
     if (pct === void 0) return false;
     const level = this.hold.report(pctToBrightness(pct));
     if (level !== void 0) this.applyLevel(level);
     return true;
   }
-  applyLevel(level) {
+  /** A device level (0-254): published through the dimming curve, as the level asked for. */
+  applyLevel(deviceLevel) {
+    const level = this.load.reported(deviceLevel);
     this.load.noteLevel(level);
     this.dev.publish(level > 0 ? { state: "ON", brightness: level } : { state: "OFF" });
   }
@@ -5074,6 +5485,7 @@ var Apd120 = class extends PaddleDevice {
   /** The FPD120 runs on this class, its reboot untested. */
   remoteReboot = !REBOOT_UNTESTED.has(this.model);
   dimmer = new DimmerLoad(this);
+  cal;
   get load() {
     return this.dimmer.load;
   }
@@ -5092,7 +5504,14 @@ var Apd120 = class extends PaddleDevice {
     if (!this.pwr?.publishReading(fields.slice(3))) this.pwr?.pollSoon();
   }
   // A tap moves no state here: syncClick stays the base's no-op (DimmerLoad says why).
+  /** The min / max calibration run (made on first use; it needs the power meter). */
+  calibrator() {
+    if (!this.pwr) throw new Error("no power meter");
+    this.cal ??= new Calibrator(this, this.dimmer.load, this.dimmer.tv, this.pwr);
+    return this.cal;
+  }
   async setValue(key, value, meta) {
+    if (key === CALIBRATE_KEY) return this.calibrator().start(value);
     if (this.dimmer.handles(key)) return this.dimmer.set(key, value, meta);
     return super.setValue(key, value, meta);
   }
@@ -5151,6 +5570,250 @@ var Sw120277 = class extends PaddleDevice {
     if (key === "paddle_local_control") return this.setLocalControl(value);
     return super.setValue(key, value, meta);
   }
+};
+
+// src/devices/essential.ts
+var ESSENTIAL_BUTTONS = { 0: "top", 1: "bottom" };
+var essentialBehaviourKey = (half) => `${half}_button_behaviour`;
+var ESSENTIAL_PADDLE = ESSENTIAL_HALVES.map((h) => ({
+  name: h.half,
+  wire: h.wire,
+  factory: h.factory,
+  key: essentialBehaviourKey(h.half)
+}));
+var ESSENTIAL_OUTLET_BUTTONS = [ESSENTIAL_OUTLET_BUTTON];
+var ESSENTIAL_READBACK_DELAY = 1e3;
+var ESSENTIAL_REQUEUE_GAP = 10 * 6e4;
+var EssentialDevice = class extends DmxDevice {
+  buttons = ESSENTIAL_BUTTONS;
+  /** The buttons that have a behaviour setting. */
+  behaviourButtons = ESSENTIAL_PADDLE;
+  lastRequeue = Number.NEGATIVE_INFINITY;
+  get settingsReadKey() {
+    return `${this.ieee}:settings`;
+  }
+  /** It spoke on its own (an `sa` frame): queue the reads it is still missing (ESSENTIAL_REQUEUE_GAP). */
+  handleAscii(frame2) {
+    if (frame2.kind !== "reply" && frame2.tokens[1] === "sa") this.noteHeard();
+    super.handleAscii(frame2);
+  }
+  noteHeard() {
+    if (this.stopped) return;
+    const needSettings = this.setting(SETTINGS_READ_KEY) === void 0;
+    const needHealth = this.setting(RESET_REASON_KEY) === void 0;
+    if (!needSettings && !needHealth) return;
+    const now = this.ctx.now();
+    if (now - this.lastRequeue < ESSENTIAL_REQUEUE_GAP) return;
+    this.lastRequeue = now;
+    if (needHealth) this.ctx.link.queueStateRead(this.ieee, this.stateReader(), 2e3);
+    if (needSettings) this.ctx.link.queueStateRead(this.settingsReadKey, () => this.readSettings(), 5e3);
+  }
+  start(hotLoad = false) {
+    super.start(hotLoad);
+    if (this.setting(SETTINGS_READ_KEY) === void 0) this.ctx.link.queueStateRead(this.settingsReadKey, () => this.readSettings(), SETTINGS_READ_DELAY);
+  }
+  stop() {
+    this.ctx.link.cancelStateRead(this.settingsReadKey);
+    super.stop();
+  }
+  /** A button's behaviour as last read or set (its factory behaviour until then). */
+  behaviour(name) {
+    const b = this.behaviourButtons.find((x) => x.name === name);
+    const stored = b ? this.setting(b.key) : void 0;
+    return stored && ESSENTIAL_BEHAVIOURS.includes(stored) ? stored : b?.factory ?? "load_on";
+  }
+  settingReads() {
+    const reads = BMC_DEFAULTS.map((_, i) => ({
+      prop: `c4.dmx.bmc ${hex2(i)}`,
+      parse: (v) => {
+        const ms = parseHex(lastValue(v));
+        return ms !== void 0 && ms <= 65535 ? { [`multiclick_time_${i + 1}`]: ms } : void 0;
+      }
+    }));
+    for (const b of this.behaviourButtons) reads.push(behaviourRead(this, b.wire, b.key, `its ${b.name} button`));
+    reads.push(
+      { prop: "c4.sy.fwv", parse: (v) => textValue(v) ? { [FIRMWARE_VERSION_KEY]: textValue(v) } : void 0 },
+      { prop: "c4.sy.blv", parse: (v) => textValue(v) ? { [BOOTLOADER_VERSION_KEY]: textValue(v) } : void 0 }
+    );
+    return reads;
+  }
+  /**
+   * Read the settings it holds, once (as the Gen3 models do): a Get answered with an
+   * error is skipped; an unanswered one ends the read, and it is tried again later.
+   */
+  async readSettings() {
+    if (this.stopped || this.setting(SETTINGS_READ_KEY) !== void 0) return "skipped";
+    const read = {};
+    let complete = true;
+    for (const r of this.settingReads()) {
+      const reply = await this.get(r.prop);
+      if (this.stopped) return "skipped";
+      if (!reply) {
+        complete = false;
+        break;
+      }
+      if (reply.status !== "000") continue;
+      Object.assign(read, r.parse(reply.values) ?? {});
+    }
+    for (const [key, value] of Object.entries(read)) this.saveSetting(key, value);
+    this.publish(read);
+    if (!complete) return "failed";
+    this.saveSetting(SETTINGS_READ_KEY, Date.now());
+    return "read";
+  }
+  stateReader() {
+    return () => this.readHealth();
+  }
+  /** Why it last restarted (`c4.sy.ri`), at each start and re-join. */
+  async readHealth() {
+    if (this.stopped) return "skipped";
+    const ri = await this.get("c4.sy.ri");
+    if (this.stopped) return "skipped";
+    if (!ri) return "failed";
+    if (ri.status === "000") {
+      const text = describeResetReason(textValue(ri.values));
+      this.saveSetting(RESET_REASON_KEY, text);
+      this.publish({ [RESET_REASON_KEY]: text });
+    }
+    return "read";
+  }
+  async setValue(key, value, meta) {
+    const m = /^multiclick_time_([123])$/.exec(key);
+    if (m) {
+      const idx = Number(m[1]) - 1;
+      const ms = Math.round(toNumber(value, 50, 5e3));
+      await this.set(`c4.dmx.bmc ${hex2(idx)} ${ms.toString(16).padStart(4, "0")}`);
+      this.saveSetting(key, ms);
+      return { [key]: ms };
+    }
+    const btn = this.behaviourButtons.find((x) => x.key === key);
+    if (btn) {
+      const b = behaviourOf(value);
+      if (!ESSENTIAL_BEHAVIOURS.includes(b)) throw new Error(`'${b}' is not a behaviour an Essential button has (${ESSENTIAL_BEHAVIOURS.join(", ")})`);
+      return writeBehaviour(this, btn.wire, key, b);
+    }
+    return super.setValue(key, value, meta);
+  }
+  initialState() {
+    const out = { ...super.initialState() };
+    BMC_DEFAULTS.forEach((def, i) => {
+      out[`multiclick_time_${i + 1}`] = this.setting(`multiclick_time_${i + 1}`, def);
+    });
+    for (const b of this.behaviourButtons) out[b.key] = this.behaviour(b.name);
+    for (const k of [RESET_REASON_KEY, FIRMWARE_VERSION_KEY, BOOTLOADER_VERSION_KEY]) out[k] = this.setting(k) ?? null;
+    return out;
+  }
+};
+var EssentialSwitch = class extends EssentialDevice {
+  reading;
+  readback;
+  onAnnounce(ns, data) {
+    if (ns === "c4.dmx.tc") {
+      const pct = parseHex(data[1]);
+      if (pct !== void 0) this.publish({ state: pct > 0 ? "ON" : "OFF" });
+      return;
+    }
+    super.onAnnounce(ns, data);
+  }
+  /** A tap on a button that switches one way: its state, should the tc report be lost; then a read back. */
+  syncClick(id, count2) {
+    if (count2 < 1) return;
+    const btn = this.behaviourButtons.find((x) => x.wire === id);
+    if (!btn) return;
+    const b = this.behaviour(btn.name);
+    if (b === "load_on") this.publish({ state: "ON" });
+    else if (b === "load_off") this.publish({ state: "OFF" });
+    if (b !== "event_only") this.readSoon();
+  }
+  readSoon() {
+    if (this.readback) clearTimeout(this.readback);
+    this.readback = this.after(ESSENTIAL_READBACK_DELAY, () => {
+      this.readback = void 0;
+      void this.readState();
+    });
+  }
+  /** genOnOff onOff on EP1, published as its state. One read at a time. */
+  readState() {
+    this.reading ??= (async () => {
+      try {
+        const onOff = (await this.zclRead(1, "genOnOff", ["onOff"])).onOff;
+        if (this.stopped) return "skipped";
+        if (typeof onOff !== "number" && typeof onOff !== "boolean") return "failed";
+        this.publish({ state: onOff ? "ON" : "OFF" });
+        return "read";
+      } catch (error) {
+        this.log.debug(`Control4 ${this.name}: on/off read failed: ${error}`);
+        return "failed";
+      }
+    })().finally(() => {
+      this.reading = void 0;
+    });
+    return this.reading;
+  }
+  /** Its reset reason, then its on / off. */
+  async readHealth() {
+    const health = await super.readHealth();
+    if (health !== "read") return health;
+    return this.readState();
+  }
+  async getValue(key) {
+    if (key === "state") await this.readState();
+    else await super.getValue(key);
+  }
+  async setValue(key, value, meta) {
+    if (key !== "state") return super.setValue(key, value, meta);
+    let s = String(value).toUpperCase();
+    if (s === "TOGGLE") s = this.isOn() ? "OFF" : "ON";
+    const on = s === "ON";
+    await this.ctx.link.sendWithRecovery(
+      this.ieee,
+      () => this.sendFrame({ profile: HA_PROFILE, cluster: CLUSTER_ON_OFF, srcEp: 1, dstEp: 1, data: buildZclCommand(this.nextTsn(), on ? 1 : 0) }),
+      "on/off command"
+    );
+    this.readSoon();
+    return { state: on ? "ON" : "OFF" };
+  }
+};
+var EssentialDimmer = class extends EssentialDevice {
+  dimmer;
+  constructor(...args) {
+    super(...args);
+    this.dimmer = new DimmerLoad(this, { zclLevelPercent: true });
+  }
+  get load() {
+    return this.dimmer.load;
+  }
+  get tv() {
+    return this.dimmer.tv;
+  }
+  settingReads() {
+    return [this.dimmer.tableRead(), ...super.settingReads()];
+  }
+  /** `c4.dmx.tc 00 <level %>`: its level, mid-ramp too (held while a fade of ours runs). */
+  onAnnounce(ns, data) {
+    if (ns === "c4.dmx.tc") {
+      this.dimmer.onLevelPct(data[1]);
+      return;
+    }
+    super.onAnnounce(ns, data);
+  }
+  // A tap moves no state here: the dimmer's own tc reports do (as the APD120's ls).
+  async setValue(key, value, meta) {
+    if (this.dimmer.handles(key)) return this.dimmer.set(key, value, meta);
+    return super.setValue(key, value, meta);
+  }
+  initialState() {
+    const { dimming_phase: _phase, ...dimmer } = this.dimmer.initialState();
+    return { ...super.initialState(), ...dimmer };
+  }
+};
+var EssentialOutletDimmer = class extends EssentialDimmer {
+  buttons = { [ESSENTIAL_OUTLET_BUTTON.wire]: ESSENTIAL_OUTLET_BUTTON.name };
+  behaviourButtons = ESSENTIAL_OUTLET_BUTTONS;
+};
+var EssentialOutletSwitch = class extends EssentialSwitch {
+  buttons = { [ESSENTIAL_OUTLET_BUTTON.wire]: ESSENTIAL_OUTLET_BUTTON.name };
+  behaviourButtons = ESSENTIAL_OUTLET_BUTTONS;
 };
 
 // src/devices/keypad.ts
@@ -5443,6 +6106,7 @@ var Kd120 = class extends Kc120277 {
   /** Untested on a real one: no remote reboot until someone has watched one. */
   remoteReboot = false;
   dimmer;
+  cal;
   constructor(...args) {
     super(...args);
     this.pwr = new PowerSensor(this);
@@ -5483,7 +6147,14 @@ var Kd120 = class extends Kc120277 {
     if (!this.dimmer.onLightState(fields)) return;
     if (!this.pwr?.publishReading(fields.slice(3))) this.pwr?.pollSoon();
   }
+  /** The min / max calibration run (made on first use; it needs the power meter). */
+  calibrator() {
+    if (!this.pwr) throw new Error("no power meter");
+    this.cal ??= new Calibrator(this, this.dimmer.load, this.dimmer.tv, this.pwr);
+    return this.cal;
+  }
   async setValue(key, value, meta) {
+    if (key === CALIBRATE_KEY) return this.calibrator().start(value);
     if (this.dimmer.handles(key)) return this.dimmer.set(key, value, meta);
     const m = POSITION_BEHAVIOUR.exec(key);
     if (m) return writeBehaviour(this, Number(m[1]) - 1, key, value);
@@ -6029,6 +6700,8 @@ var Remote = class extends C4Device {
         else await this.displayMessage(text, Number(this.setting("display_icon", DM_DEFAULT_ICON)) & 255);
         return { display_message: text };
       }
+      case "show_gauge":
+        throw new Error("show_gauge: only the SR260 has the volume overlay");
       case "display_icon": {
         const icon = Math.round(toNumber(value, 0, 255));
         this.saveSetting(key, icon);
@@ -6123,7 +6796,30 @@ var Sr260 = class extends Remote {
       this.log.warning(`Control4 ${this.name}: text colour undelivered (${error.message}) - will re-send when the remote wakes`);
     }
   }
+  /**
+   * The volume bar: `c4.ln.sc 0a 0 64 <value> "<label>"`, drawn under the two LCD rows (which stay
+   * readable) and cleared by the remote itself, so no `le` follows. `value` is 0..100. Seen on the wire
+   * from a Control4 director (flag 0a, min 0, max 0x64); a third-party sender is untested on hardware.
+   */
+  async showGauge(value, label) {
+    const pct = Math.max(0, Math.min(100, Math.round(value)));
+    const text = fitLcd((s) => `0i${SEQ0} c4.ln.sc 0a 0 64 ${pct.toString(16).padStart(2, "0")} "${s}"`, sanitize(label));
+    await this.sendText(`0i${hex4(this.nextSeq())} c4.ln.sc 0a 0 64 ${pct.toString(16).padStart(2, "0")} "${text}"`);
+  }
   async setValue(key, value, meta) {
+    if (key === "show_gauge") {
+      const obj = value && typeof value === "object" ? value : { value };
+      const level = Number(obj.value);
+      if (!Number.isFinite(level)) throw new Error("show_gauge: value must be a number 0..100");
+      if (this.holdForWake("volume bar")) return void 0;
+      try {
+        await this.showGauge(level, String(obj.label ?? "Volume"));
+      } catch (error) {
+        if (!isDeliveryFailure(error)) throw error;
+        this.log.warning(`Control4 ${this.name}: volume bar undelivered - the remote is probably asleep`);
+      }
+      return void 0;
+    }
     if (key === "text_color") {
       const byte2 = rgb332(value);
       this.saveSetting("text_color_byte", byte2);
@@ -6704,6 +7400,7 @@ var TrafficWatch = class {
 };
 
 // src/core/runtime.ts
+var SSCP_OPTION = "control4_sscp";
 var LED_DEFAULTS_RETRY = 5e3;
 var IDENTITY_RETRIES = [3e3, 1e4];
 var REDISCOVER_DEVICE_GAP = 30 * 6e4;
@@ -6716,6 +7413,11 @@ var REJOIN_STUCK_COUNT = 3;
 var REJOIN_STUCK_WINDOW = 3.5 * 60 * 6e4;
 var REJOIN_REBOOT_DELAY = 3e4;
 var REJOIN_REBOOT_JITTER = 3e4;
+var QUIET_IDENTITY_REFRESH = 60 * 6e4;
+var CONGESTION_WINDOW = 2 * 6e4;
+var CONGESTION_ENTER = 30;
+var CONGESTION_EXIT_WINDOW = 5 * 6e4;
+var CONGESTION_EXIT = 25;
 var isCheckinSource = (source) => source === "read_attributes" || source.startsWith("model_report");
 var readSource = (attrs) => attrs.some((id) => IDENTITY_ATTRS.includes(id)) ? "read_attributes" : "read_other_attributes";
 var sleep3 = (ms) => new Promise((resolve) => {
@@ -6741,6 +7443,14 @@ function createDevice(ctx, ieee, model, family) {
       return new OutletDimmer(ctx, ieee, model, family);
     case "rosw120":
       return new Rosw120(ctx, ieee, model, family);
+    case "vsw120277":
+      return new EssentialSwitch(ctx, ieee, model, family);
+    case "vfpd120":
+      return new EssentialDimmer(ctx, ieee, model, family);
+    case "vodim120":
+      return new EssentialOutletDimmer(ctx, ieee, model, family);
+    case "voosw120":
+      return new EssentialOutletSwitch(ctx, ieee, model, family);
     case "kp2":
     case "kp3":
     case "kp6":
@@ -6777,9 +7487,23 @@ var Runtime = class {
       reachabilityChanged: () => host.statusChanged?.(),
       // With no frames coming through (or sends failing), every dimmer looks unreachable.
       rebootsHeld: () => {
+        if (this.congested()) return "the mesh is congested";
         const raised = this.traffic.problems();
         return raised.length ? `the instance reports ${raised.join(", ")}` : void 0;
-      }
+      },
+      congested: () => this.congested()
+    });
+    this.sscp = new Sscp({
+      log: host.log,
+      now,
+      channel: () => host.networkChannel?.(),
+      broadcast: async (frame2) => {
+        const transport = host.transport;
+        if (!transport?.broadcast) return false;
+        return transport.broadcast(SSCP_BROADCAST, frame2);
+      },
+      enabled: () => host.globalOption?.(SSCP_OPTION) !== false,
+      friendlyName: (ieee) => host.friendlyName(ieee)
     });
     this.tx = new TxPump(host.log);
     this.anim = new AnimationEngine(this.tx, host.log);
@@ -6819,6 +7543,7 @@ var Runtime = class {
   tx;
   anim;
   traffic;
+  sscp;
   ctx;
   started = false;
   /** Devices without a handler yet, for identity replies and keepalive. */
@@ -6837,6 +7562,14 @@ var Runtime = class {
   now;
   /** TSN for identities sent by network address (a device Zigbee2MQTT doesn't know yet). */
   unknownTsn = 0;
+  /** When each device last had the controller identity delivered. */
+  identityOkAt = /* @__PURE__ */ new Map();
+  /** Check-in replies: sent, left out (quiet_checkins, or a retry already under way), not delivered, retries left out (congestion). */
+  checkins = { answered: 0, quiet: 0, covered: 0, undelivered: 0, retries_skipped: 0 };
+  /** When check-in replies went undelivered, within CONGESTION_EXIT_WINDOW. */
+  undeliveredAt = [];
+  /** Since when the mesh counts as congested (undefined: it doesn't). */
+  congestedSince;
   get log() {
     return this.host.log;
   }
@@ -6852,11 +7585,13 @@ var Runtime = class {
     for (const ieee of this.host.c4Devices()) this.ensureDevice(ieee, hotLoad);
     this.link.startKeepalive();
     this.traffic.start();
+    this.sscp.start();
   }
   stop() {
     this.started = false;
     this.host.transport?.stop();
     this.link.stop();
+    this.sscp.stop();
     this.traffic.stop();
     this.tx.stop();
     this.fast.clear();
@@ -7064,7 +7799,16 @@ var Runtime = class {
   async sendIdentity(ieee, source, read, urgent = true) {
     const sent = await this.transmitIdentity(ieee, source, read, urgent);
     if (!(sent instanceof Error)) return;
+    this.checkins.undelivered++;
+    this.undeliveredAt.push(this.now());
     const checkin = isCheckinSource(source);
+    if (this.congested()) {
+      this.log.debug(
+        `Control4: ${this.host.friendlyName(ieee)}'s controller identity (${source}) was not delivered (${sent.message}); the mesh is congested, no retry`
+      );
+      if (checkin) this.checkins.retries_skipped++;
+      return;
+    }
     this.log.info(
       `Control4: ${this.host.friendlyName(ieee)}'s controller identity (${source}) was not delivered (${sent.message})${checkin ? " - a Control4 device whose check-in goes unanswered treats its controller as lost; refreshing routes and trying again" : ""}`
     );
@@ -7090,6 +7834,7 @@ var Runtime = class {
     try {
       await this.link.transmit(ieee, () => this.sendRaw(ieee, { profile: PROFILE_NETWORK, cluster: C4_CLUSTER, srcEp: 2, dstEp: 2, data }), urgent);
       this.log.debug(`Control4 identity (${source}) sent to ${ieee}`);
+      this.identityOkAt.set(ieee, this.now());
       return true;
     } catch (error) {
       if (isDeliveryFailure(error)) return error;
@@ -7129,6 +7874,34 @@ var Runtime = class {
     } finally {
       this.recovering.delete(ieee);
     }
+  }
+  /**
+   * Whether the mesh counts as congested now (CONGESTION_*): entered and left here, with a
+   * log line and a status change at each switch.
+   */
+  congested() {
+    const now = this.now();
+    while (this.undeliveredAt.length && now - this.undeliveredAt[0] > CONGESTION_EXIT_WINDOW) this.undeliveredAt.shift();
+    if (this.congestedSince === void 0) {
+      const recent = this.undeliveredAt.filter((t) => now - t <= CONGESTION_WINDOW).length;
+      if (recent < CONGESTION_ENTER) return false;
+      this.congestedSince = now;
+      this.log.warning(
+        `Control4: the mesh is congested (${recent} check-in replies not delivered in ${CONGESTION_WINDOW / 6e4} min) - no retries, route refreshes, keepalives or auto-reboots until it settles`
+      );
+      this.host.statusChanged?.();
+      return true;
+    }
+    if (now - this.congestedSince < CONGESTION_EXIT_WINDOW || this.undeliveredAt.length >= CONGESTION_EXIT) return true;
+    const min = Math.round((now - this.congestedSince) / 6e4);
+    this.congestedSince = void 0;
+    this.log.info(`Control4: the mesh has settled after ${min} min of congestion - retries, route refreshes and keepalives are back`);
+    this.host.statusChanged?.();
+    return false;
+  }
+  /** Seconds the mesh has counted as congested, or undefined. */
+  congestedSeconds() {
+    return this.congested() && this.congestedSince !== void 0 ? Math.round((this.now() - this.congestedSince) / 1e3) : void 0;
   }
   /** Whether an undelivered check-in reply may ask the device for its address now (REDISCOVER_*); records it when it may. */
   mayRediscover(ieee) {
@@ -7201,6 +7974,7 @@ var Runtime = class {
     const dev = this.get(ieee);
     if (!dev) return;
     dev.noteRejoined();
+    this.identityOkAt.delete(dev.ieee);
     const token = (this.rejoins.get(dev.ieee) ?? 0) + 1;
     this.rejoins.set(dev.ieee, token);
     const current = () => dev.alive && this.rejoins.get(dev.ieee) === token;
@@ -7306,16 +8080,36 @@ var Runtime = class {
       const model = canonicalModel(modelFromCheckin(modelRaw));
       if (isValidModel(model)) {
         this.learnModel(ieee, model);
-        if (isReport && source === "network") void this.sendIdentity(ieee, `model_report_${model}`);
+        if (isReport && source === "network") this.answerCheckin(ieee, model);
       }
     }
+    const settings = isReport && source === "network" ? sscpReport(attrs) : void 0;
+    if (settings && this.ctx.isRouter(ieee)) this.sscp.onReport(ieee, settings);
     const fw = attrs.get(ATTR_FIRMWARE);
     if (typeof fw === "string" && fw.trim()) this.host.setFirmware(ieee, printable(fw.trim()));
     const level = attrs.get(ATTR_LEVEL);
-    if (source === "network" && typeof level === "number") {
+    if (source === "network" && typeof level === "number" && !sscpReport(attrs)) {
       const dev = this.devices.get(ieee);
       if (dev && !PADDLE_STREAM.has(dev.family)) dev.onNetworkLevel(level);
     }
+  }
+  /**
+   * A routine check-in: answered with the controller identity, unless a retry of an earlier
+   * reply is under way (that one answers it), or the device has quiet_checkins on and had
+   * the identity delivered within QUIET_IDENTITY_REFRESH.
+   */
+  answerCheckin(ieee, model) {
+    if (this.recovering.has(ieee)) {
+      this.checkins.covered++;
+      return;
+    }
+    const okAt = this.identityOkAt.get(ieee);
+    if (this.host.deviceOption(ieee, QUIET_CHECKINS_OPTION) === true && okAt !== void 0 && this.now() - okAt < QUIET_IDENTITY_REFRESH) {
+      this.checkins.quiet++;
+      return;
+    }
+    this.checkins.answered++;
+    void this.sendIdentity(ieee, `model_report_${model}`);
   }
   learnModel(ieee, model) {
     const known = this.host.store.model(ieee);
@@ -7553,6 +8347,7 @@ function problemsOf(s) {
   else if (s.converterApi !== s.runtimeApi) out.push("converter_api");
   out.push(...s.traffic ?? []);
   if (s.unreachable) out.push("devices_unreachable");
+  if (s.congested) out.push("mesh_congested");
   return out;
 }
 var ENTITIES = [
@@ -8002,6 +8797,7 @@ var Control4Extension = class {
       },
       friendlyName: (ieee) => this.z2mDevice(ieee)?.name ?? ieee,
       deviceOption: (ieee, key) => this.z2mDevice(ieee)?.options?.[key],
+      globalOption: (key) => this.settings?.get?.()?.device_options?.[key],
       setModel: (ieee, model) => {
         const zh = this.zhDevice(ieee);
         if (!zh) return;
@@ -8210,11 +9006,14 @@ var Control4Extension = class {
         runtimeApi: RUNTIME_API,
         converterApi: this.converter()?.api,
         traffic: rt.traffic.problems(),
-        unreachable: unreachable.length
+        unreachable: unreachable.length,
+        congested: rt.congested()
       }),
       totals: { ...rt.link.totals(), route_refreshes: rt.link.summary().route_refreshes ?? 0, led_queue: rt.tx.stats().queued },
       traffic: { frame_check: rt.traffic.armed() ? "armed" : "off", last_frame_s: rt.traffic.lastFrameSeconds() },
-      unreachable
+      unreachable,
+      checkins: { ...rt.checkins, congested: rt.congested(), congested_s: rt.congestedSeconds() },
+      sscp: { sent: rt.sscp.sent, mismatched: rt.sscp.mismatched.size }
     };
   }
   /** Retained, so a deploy or Home Assistant reads it without waiting for the next one. */

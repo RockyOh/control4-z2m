@@ -47,6 +47,13 @@ var MODELS = [
   { family: "outlet_dimmer", model: "LOZ-5D1-W", aliases: ["loz-5d1-w", "LOZ-5D1-W"], description: "Dual dimmable outlet (untested)" },
   // Checks in as c4:control4_light:C4-V-ROSW120 (bharat's converter, fw 1.1.59); untested here.
   { family: "rosw120", model: "C4-V-ROSW120", aliases: ["C4-V-ROSW120"], description: "Receptacle outlet switch (untested)" },
+  // The "Essential" line: their own board, not the Gen3 one (src/devices/essential.ts). Tested on hardware 2026-12-04.
+  { family: "vsw120277", model: "C4-V-SW120277", aliases: ["C4-V-SW120277"], description: "Essential on/off switch" },
+  { family: "vfpd120", model: "C4-V-FPD120", aliases: ["C4-V-FPD120"], description: "Essential forward phase dimmer" },
+  // Same board and Gets as the C4-V-FPD120, one button (read-only checks 2026-12-05).
+  { family: "vodim120", model: "C4-V-ODIM120", aliases: ["C4-V-ODIM120"], description: "Essential plug-in outlet dimmer" },
+  // Same Essential board and Gets as the C4-V-SW120277, one button like the ODIM120 (join + Gets 2026-12-07, fw 1.1.59).
+  { family: "voosw120", model: "C4-V-OOSW120", aliases: ["C4-V-OOSW120"], description: "Essential outdoor outlet switch" },
   {
     family: "kc120277",
     model: "C4-KC120277",
@@ -250,6 +257,14 @@ var COLD_START_LEVEL_KEY = "cold_start_level";
 var COLD_START_TIME_KEY = "cold_start_time";
 var REBOOT_KEY = "reboot";
 var AUTO_REBOOT_OPTION = "auto_reboot";
+var QUIET_CHECKINS_OPTION = "quiet_checkins";
+var DIMMING_CURVE_OPTION = "dimming_curve";
+var CALIBRATE_KEY = "calibrate";
+var CALIBRATE_VALUES = ["measure", "measure_and_apply", "apply_last"];
+var CALIBRATION_KEY = "calibration";
+var CALIBRATION_MIN_KEY = "calibration_min";
+var CALIBRATION_MAX_KEY = "calibration_max";
+var DIMMING_CURVES = { linear: 1, soft: 1.5, strong: 2 };
 var REBOOT_UNTESTED = /* @__PURE__ */ new Set(["C4-FPD120"]);
 var DIM1Z_FACTORY = { min_brightness: 0, hold_ramp_up: 5e3, hold_ramp_down: 5e3 };
 var COLD_START_PARAMS = [
@@ -282,6 +297,12 @@ var PADDLE_HALVES = [
   { half: "top", wire: 1, slot: 1, factory: "load_on" },
   { half: "bottom", wire: 5, slot: 4, factory: "load_off" }
 ];
+var ESSENTIAL_HALVES = [
+  { half: "top", wire: 0, factory: "load_on" },
+  { half: "bottom", wire: 1, factory: "load_off" }
+];
+var ESSENTIAL_OUTLET_BUTTON = { name: "button_1", wire: 0, factory: "toggle", key: "button_behaviour" };
+var ESSENTIAL_BEHAVIOURS = ["load_on", "load_off", "toggle", "event_only"];
 var TX_POWER_MIN = -8;
 var TX_POWER_MAX = 2;
 var Z2IO_MODES = {
@@ -360,6 +381,7 @@ var REMOTE_KEYS = [
   "active_source",
   "set_room_info",
   "show_list",
+  "show_gauge",
   "close_list",
   "display_message",
   "display_icon",
@@ -437,6 +459,21 @@ function autoRebootOption(what) {
     `Reboot this ${what} remotely when it stops answering or keeps re-joining (3 times within 3.5 h): up to 3 times a day, an hour or more apart. Default true`
   );
 }
+function dimmingCurveOption() {
+  return e.enum(DIMMING_CURVE_OPTION, ea.SET, Object.keys(DIMMING_CURVES)).withDescription(
+    "How levels from Home Assistant map to the dimmer: linear (default, as sent), soft or strong (more of the slider for the dim end: 50 % sends about 35 % / 25 %). The paddle's own dimming is not changed"
+  );
+}
+function calibration() {
+  return [
+    e.enum(CALIBRATE_KEY, ea.SET, [...CALIBRATE_VALUES]).withLabel("Calibrate min / max").withDescription(
+      "Step the light through 1-100 % (about 1-2 minutes, the light visibly changes), read its power at each step and work out min / max brightness. measure: report only. measure_and_apply: also write them. apply_last: write the last run's result. The light is put back as it was"
+    ).withCategory("config"),
+    e.text(CALIBRATION_KEY, ea.STATE).withLabel("Calibration").withDescription("Last calibration: the suggested min / max, full power, and each step's percent:watts").withCategory("diagnostic"),
+    e.numeric(CALIBRATION_MIN_KEY, ea.STATE).withUnit("%").withLabel("Calibration min").withDescription("Suggested min brightness").withCategory("diagnostic"),
+    e.numeric(CALIBRATION_MAX_KEY, ea.STATE).withUnit("%").withLabel("Calibration max").withDescription("Suggested max brightness").withCategory("diagnostic")
+  ];
+}
 function paddleLocalControl() {
   return e.binary("paddle_local_control", ea.STATE_SET, "ON", "OFF").withLabel("Paddle controls local load").withDescription("Off: the paddle only reports taps; the load is controlled from Zigbee2MQTT alone").withCategory("config");
 }
@@ -481,6 +518,26 @@ function behaviours() {
   );
 }
 var BEHAVIOUR_KEYS = PADDLE_HALVES.map((h) => `${h.half}_button_behaviour`);
+function essentialBehaviours() {
+  return ESSENTIAL_HALVES.map(
+    (h) => e.enum(`${h.half}_button_behaviour`, ea.STATE_SET, [...ESSENTIAL_BEHAVIOURS]).withLabel(`${h.half === "top" ? "Top" : "Bottom"} button behaviour`).withDescription(
+      `What the ${h.half} button does to the load when pressed: load_on, load_off, toggle or event_only (only sends its taps). Factory: ${h.factory}`
+    ).withCategory("config")
+  );
+}
+function outletBehaviour() {
+  const b = ESSENTIAL_OUTLET_BUTTON;
+  return e.enum(b.key, ea.STATE_SET, [...ESSENTIAL_BEHAVIOURS]).withLabel("Button behaviour").withDescription(
+    `What the button does to the outlet when pressed: load_on, load_off, toggle or event_only (only sends its taps). Factory: ${b.factory}`
+  ).withCategory("config");
+}
+function essentialHealth() {
+  return [
+    e.text("reset_reason", ea.STATE).withLabel("Reset reason").withDescription("Why the device last restarted (c4.sy.ri; EmberZNet's code in brackets)").withCategory("diagnostic"),
+    e.text("firmware_version", ea.STATE).withLabel("Firmware version").withDescription("c4.sy.fwv").withCategory("diagnostic"),
+    e.text("bootloader_version", ea.STATE).withLabel("Bootloader version").withDescription("c4.sy.blv").withCategory("diagnostic")
+  ];
+}
 function paddleLeds() {
   const out = [];
   for (const h of PADDLE_HALVES) {
@@ -558,6 +615,7 @@ var FAMILIES = {
       ledNotification(),
       ambient(),
       ...powerSensors(),
+      ...calibration(),
       dimmingPhase(),
       ...gen3Health(true),
       rebootButton(APD120_REBOOT)
@@ -577,10 +635,11 @@ var FAMILIES = {
       "ambient_light",
       ...POWER_KEYS,
       ...GEN3_KEYS,
-      REBOOT_KEY
+      REBOOT_KEY,
+      CALIBRATE_KEY
     ],
     grouped: [LIGHT_KEYS],
-    options: [...pollOptions(true), tapWindowOption(), autoRebootOption("dimmer")]
+    options: [dimmingCurveOption(), ...pollOptions(true), tapWindowOption(), autoRebootOption("dimmer")]
   },
   dim1z: {
     exposes: [
@@ -689,6 +748,64 @@ var FAMILIES = {
     keys: ["state"],
     options: [tapWindowOption()]
   },
+  vsw120277: {
+    exposes: [
+      e.switch(),
+      actions(["top", "bottom"], [...TAP_GESTURES, ...COUNTER_GESTURES]),
+      ...essentialBehaviours(),
+      ...multiclickTimes(),
+      ...essentialHealth()
+    ],
+    keys: ["state", ...BEHAVIOUR_KEYS, ...MULTICLICK_KEYS],
+    options: [tapWindowOption()]
+  },
+  vfpd120: {
+    exposes: [
+      e.light_brightness(),
+      actions(["top", "bottom"], [...TAP_GESTURES, ...COUNTER_GESTURES]),
+      ...transitions(),
+      ...tvParams(APD120_TV_PARAMS),
+      ...essentialBehaviours(),
+      ...multiclickTimes(),
+      ...essentialHealth()
+    ],
+    keys: [...LIGHT_KEYS, "on_transition", "off_transition", ...RAMP_KEYS, ...APD120_TV_PARAMS.map((p) => p.key), ...BEHAVIOUR_KEYS, ...MULTICLICK_KEYS],
+    grouped: [LIGHT_KEYS],
+    options: [dimmingCurveOption(), tapWindowOption()]
+  },
+  vodim120: {
+    exposes: [
+      e.light_brightness().withDescription("The dimmed outlet"),
+      actions([ESSENTIAL_OUTLET_BUTTON.name], [...TAP_GESTURES, ...COUNTER_GESTURES]),
+      ...transitions(),
+      ...tvParams(APD120_TV_PARAMS),
+      outletBehaviour(),
+      ...multiclickTimes(),
+      ...essentialHealth()
+    ],
+    keys: [
+      ...LIGHT_KEYS,
+      "on_transition",
+      "off_transition",
+      ...RAMP_KEYS,
+      ...APD120_TV_PARAMS.map((p) => p.key),
+      ESSENTIAL_OUTLET_BUTTON.key,
+      ...MULTICLICK_KEYS
+    ],
+    grouped: [LIGHT_KEYS],
+    options: [dimmingCurveOption(), tapWindowOption()]
+  },
+  voosw120: {
+    exposes: [
+      e.switch().withDescription("The switched outlet"),
+      actions([ESSENTIAL_OUTLET_BUTTON.name], [...TAP_GESTURES, ...COUNTER_GESTURES]),
+      outletBehaviour(),
+      ...multiclickTimes(),
+      ...essentialHealth()
+    ],
+    keys: ["state", ESSENTIAL_OUTLET_BUTTON.key, ...MULTICLICK_KEYS],
+    options: [tapWindowOption()]
+  },
   kc120277: {
     exposes: (device) => kcExposes(kcLayoutOf(device)),
     keys: [...KC_KEYS, REBOOT_KEY],
@@ -704,10 +821,11 @@ var FAMILIES = {
       ...APD120_TV_PARAMS.map((p) => p.key),
       ...KC_KEYS,
       ...POSITION_BEHAVIOUR_KEYS,
-      ...POWER_KEYS
+      ...POWER_KEYS,
+      CALIBRATE_KEY
     ],
     grouped: [LIGHT_KEYS],
-    options: [...pollOptions(true), tapWindowOption(), kcNumberingOption(), kcLayoutOption()]
+    options: [dimmingCurveOption(), ...pollOptions(true), tapWindowOption(), kcNumberingOption(), kcLayoutOption()]
   },
   kp2: keypadFamily(2),
   kp3: keypadFamily(3),
@@ -754,6 +872,7 @@ function kdExposes(layout) {
       ).withCategory("config")
     ),
     ...powerSensors(),
+    ...calibration(),
     dimmingPhase(),
     ...gen3Health(true)
   ];
@@ -832,7 +951,12 @@ function withoutReboot(fam) {
     options: fam.options?.filter((x) => named(x) !== AUTO_REBOOT_OPTION)
   };
 }
-function definition(model, zigbeeModel, description, family) {
+function quietCheckinsOption() {
+  return e.binary(QUIET_CHECKINS_OPTION, ea.SET, true, false).withDescription(
+    "Answer this device's routine check-ins with the controller identity only when needed (first after a start, a re-join, once an hour), as a Control4 controller does. Default false (every check-in answered)"
+  );
+}
+function definition(model, zigbeeModel, description, family, router = true) {
   const fam = family && REBOOT_UNTESTED.has(model) ? withoutReboot(family) : family;
   const keys = [...fam?.keys ?? [], ...COMMON_KEYS];
   const exposes = fam?.exposes ?? [
@@ -850,11 +974,12 @@ function definition(model, zigbeeModel, description, family) {
   };
   if (fam?.endpoint) def.endpoint = fam.endpoint;
   if (fam?.multiEndpoint) def.meta = { multiEndpoint: true };
-  if (fam?.options) def.options = fam.options;
+  const options = [...fam?.options ?? [], ...router ? [quietCheckinsOption()] : []];
+  if (options.length) def.options = options;
   return def;
 }
 function buildDefinitions() {
-  const defs = MODELS.map((m) => definition(m.model, m.aliases, m.description, FAMILIES[m.family]));
+  const defs = MODELS.map((m) => definition(m.model, m.aliases, m.description, FAMILIES[m.family], m.family !== "sr250" && m.family !== "sr260"));
   defs.push(definition(GENERIC_MODEL, [GENERIC_MODEL], "Zigbee device (model not yet known)", void 0));
   return defs;
 }

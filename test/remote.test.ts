@@ -234,6 +234,29 @@ describe("LCD text length", () => {
     });
 });
 
+describe("SR260 volume bar", () => {
+    it("sends c4.ln.sc with the level in hex", async () => {
+        hear(R260);
+        const from = rig.transport.sent.length;
+        await set(R260, "show_gauge", {value: 45});
+        expect(rig.cmds(from)).toEqual(['c4.ln.sc 0a 0 64 2d "Volume"']);
+    });
+
+    it("clamps the level and takes a label", async () => {
+        hear(R260);
+        const from = rig.transport.sent.length;
+        await set(R260, "show_gauge", {value: 140, label: "Den"});
+        expect(rig.cmds(from)).toEqual(['c4.ln.sc 0a 0 64 64 "Den"']);
+    });
+
+    it("refuses a bad level, and the SR250", async () => {
+        hear(R260);
+        await expect(rig.runtime.set(R260, "show_gauge", {value: "loud"}, {message: {}})).rejects.toThrow(/0..100/);
+        hear(R250);
+        await expect(rig.runtime.set(R250, "show_gauge", {value: 10}, {message: {}})).rejects.toThrow(/only the SR260/);
+    });
+});
+
 describe("SR260 text colour", () => {
     it("maps #rrggbb to RGB332 and sends c4.zr.tc", async () => {
         expect(rgb332("#ff0000")).toBe(0xe0);
