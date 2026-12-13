@@ -345,6 +345,28 @@ export function kcWireOf(n: number, layout: KcLayout): number | undefined {
     return layout.numbering === "pairs" ? (n - 1) * 2 : n - 1;
 }
 
+/**
+ * How many positions the fitted button at `wire` covers: the gap to the next fitted
+ * wire (the last one runs to the bottom), at most three (a triple-height button).
+ * One while the layout isn't known, or the wire isn't in it.
+ */
+export function kcButtonSpan(wire: number, wires: number[] | undefined): number {
+    const i = wires ? wires.indexOf(wire) : -1;
+    if (!wires || i < 0) return 1;
+    return Math.max(1, Math.min(3, (wires[i + 1] ?? KC_POSITIONS) - wire));
+}
+
+/**
+ * The LED slot of the fitted button at `wire`. Its light pipe sits halfway down the
+ * button, so a double-height button lights its top slot and a triple-height one its
+ * middle slot: Keypad A's double-height buttons (wires 0, 2 and 4) light slots 0, 2 and
+ * 4 (2026-11-07), and a KD120's triple-height top button (wires 0-2) lights slot 1
+ * (a field report, 2026-12-06).
+ */
+export function kcLedSlot(wire: number, wires: number[] | undefined): number {
+    return wire + ((kcButtonSpan(wire, wires) - 1) >> 1);
+}
+
 /** Every key a `c4.dmx.pwr` reading publishes (a /get of any of them polls it). */
 export const POWER_KEYS = ["power", "voltage", "current", "power_apparent", "power_factor", "energy"];
 

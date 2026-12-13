@@ -256,6 +256,11 @@ export class FadeHold {
         },
     ) {}
 
+    /** A fade of ours is under way (sent, or waiting to be). */
+    busy(): boolean {
+        return this.fade !== undefined;
+    }
+
     /** The level the load last reported (0-254) while a fade of ours runs; undefined otherwise. */
     current(): number | undefined {
         return this.fade?.held;

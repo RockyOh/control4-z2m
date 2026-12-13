@@ -68,6 +68,38 @@ describe("C4-KD120 keypad dimmer", () => {
             expect(rig.last(KD).state).toBe("OFF");
         });
 
+        /** Poll its power (a /get of power) and answer with these mA; returns the state after. */
+        async function pollPower(ma: number): Promise<Record<string, unknown>> {
+            const from = rig.texts().length;
+            await rig.runtime.getValue(KD, "power");
+            const get = rig.texts(from).find((x) => x.endsWith("c4.dmx.pwr")) as string;
+            const hex = (n: number) => n.toString(16).padStart(4, "0");
+            rig.ascii(KD, `0r${get.slice(2, 6)} 000 c4.dmx.pwr 007e ${hex(ma)} ${hex(Math.round(ma * 0.12))} ${hex(Math.round(ma * 0.126))} 03c2 00b9 0000`);
+            return rig.last(KD);
+        }
+
+        it("turns a stale off on when a power poll finds its load drawing current, once the load has been quiet", async () => {
+            rig.ascii(KD, "0t5903 sa c4.dmx.ls 00 00 00 00");
+            expect(rig.last(KD).state).toBe("OFF");
+            // Just after a level report the power fields still lag it: no change.
+            expect((await pollPower(375)).state).toBe("OFF");
+            await tick(16_000);
+            expect((await pollPower(375)).state).toBe("ON");
+            expect(rig.log.lines).toContainEqual(expect.stringMatching(/info: Control4 .*draws 45 W \(0\.375 A\) while shown off: shown on/));
+        });
+
+        it("never turns a shown-on load off from a power poll: no current may be a failed lamp", async () => {
+            rig.ascii(KD, "0t5902 sa c4.dmx.ls 00 00 64 007d 013f 001c 0028 02bb 07d0 0000");
+            await tick(16_000);
+            expect((await pollPower(0)).state).toBe("ON");
+        });
+
+        it("leaves a quiet, shown-off load off when a power poll finds no current", async () => {
+            rig.ascii(KD, "0t5903 sa c4.dmx.ls 00 00 00 00");
+            await tick(16_000);
+            expect((await pollPower(0)).state).toBe("OFF");
+        });
+
         it("drives the load with a ZCL level command, as an APD120", async () => {
             const from = rig.transport.sent.length;
             const p = set("brightness", 127, {state: "ON", brightness: 127});
@@ -132,6 +164,24 @@ describe("C4-KD120 keypad dimmer", () => {
         });
         expect(rig.store.get(KD, SETTINGS_READ_KEY)).toBeTypeOf("number");
     });
+
+    it("lights a triple-height button's status on its middle LED slot, a single-height one's on its own", async () => {
+        // A field report (fw 4.2.84): a triple-height top button (positions 1-3) and singles at 4, 5 and 6.
+        rig.add(KD, "C4-KD120", {options: {button_numbering: "slots", button_layout: "1, 4, 5, 6"}});
+        rig.start();
+        await tick(10);
+        const from = rig.transport.sent.length;
+        const p = rig.runtime.set(KD, "led_status", {buttons: ["button_1", "button_4"], color: "red"}, {message: {}});
+        await tick(3000);
+        await p;
+        const slots = new Set(
+            rig
+                .cmds(from)
+                .map((c) => /^c4\.dmx\.led ([0-9a-f]{2}) /.exec(c)?.[1])
+                .filter(Boolean),
+        );
+        expect([...slots].sort()).toEqual(["01", "03"]);
+    });
 });
 
 describe("C4-FPD120", () => {
@@ -170,6 +220,17 @@ describe("C4-KD120 definition", () => {
         const props = kdExposes({wires: [0, 6], numbering: "pairs"}).map((x) => (x as {property?: string}).property);
         expect(props).toContain("button_position_7_behaviour");
         expect(props).not.toContain("button_position_3_behaviour");
+    });
+
+    it("names a triple-height button's middle slot as its LED", () => {
+        const leds = kdExposes({wires: [0, 3, 4, 5], numbering: "slots"}).filter((x) => /^led_\d+_idle_color$/.test((x as {property?: string}).property ?? ""));
+        const labels = Object.fromEntries(leds.map((x) => [(x as {property: string}).property, (x as {label: string}).label]));
+        expect(labels).toMatchObject({
+            led_1_idle_color: "Button 1 LED 1 (slot 1) idle colour",
+            led_2_idle_color: "Button 1 LED idle colour",
+            led_3_idle_color: "Button 1 LED 3 (slot 3) idle colour",
+            led_4_idle_color: "Button 4 LED idle colour",
+        });
     });
 
     it("has actions for an auxiliary keypad", () => {

@@ -14,6 +14,7 @@ import {
     type KcLayout,
     KP_BUTTON_IDS,
     kcButtonNumber,
+    kcLedSlot,
     kcNumbering,
     kcWireOf,
     keypadButtonsOf,
@@ -198,12 +199,15 @@ export class Kc120277 extends Gen3Device {
                 dmStored: () => ["000000", "000000"],
                 loadOn: () => undefined,
                 verifyDm: () => undefined,
-                // A button's LED is the slot of the wire it reports.
+                // A button's LED is halfway down it: the slot of the wire it reports, a triple-height one's next.
                 ledsOf: (name) => {
                     const n = buttonNumberOf(name);
                     if (n === undefined) return undefined;
-                    const wire = kcWireOf(n, this.layout());
-                    return wire !== undefined && wire < KC_LED_SLOTS ? [wire] : undefined;
+                    const layout = this.layout();
+                    const wire = kcWireOf(n, layout);
+                    if (wire === undefined) return undefined;
+                    const slot = kcLedSlot(wire, layout.wires);
+                    return slot < KC_LED_SLOTS ? [slot] : undefined;
                 },
                 // Control4 provisions a keypad's button LEDs push/release.
                 ledMode: (slot) => this.led.mode(slot) ?? "push_release",

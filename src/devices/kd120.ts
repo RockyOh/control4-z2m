@@ -37,6 +37,7 @@ export class Kd120 extends Kc120277 {
         super(...args);
         this.pwr = new PowerSensor(this);
         this.dimmer = new DimmerLoad(this);
+        this.pwr.onPolled = (reading) => this.dimmer.onPolledPower(reading);
     }
 
     get load(): LoadControl {

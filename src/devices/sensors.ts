@@ -139,6 +139,8 @@ export interface PowerReading {
 
 export class PowerSensor extends Poller {
     private lastTrigger = Number.NEGATIVE_INFINITY;
+    /** Told of each reading a poll brings back (not those in a c4.dmx.ls announcement, which lag the level). */
+    onPolled: ((reading: PowerReading) => void) | undefined;
 
     constructor(dev: C4Device) {
         super(dev, 30_000, 20_000, "power_poll");
@@ -186,7 +188,10 @@ export class PowerSensor extends Poller {
     }
 
     protected accept(fields: string[]): boolean {
-        return this.publishReading(fields);
+        if (!this.publishReading(fields)) return false;
+        const reading = PowerSensor.parse(fields);
+        if (reading) this.onPolled?.(reading);
+        return true;
     }
 
     /** Read power right after a load change (debounced, after the ramp settles). */

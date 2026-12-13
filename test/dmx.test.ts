@@ -33,6 +33,26 @@ describe("C4-APD120", () => {
         expect(rig.last(APD).state).toBe("OFF");
     });
 
+    it("turns a stale off on from a quiet power poll that finds current, but not while a fade of ours runs", async () => {
+        const poll = async () => {
+            const from = rig.texts().length;
+            await rig.runtime.getValue(APD, "power");
+            const get = rig.texts(from).find((x) => x.endsWith("c4.dmx.pwr")) as string;
+            rig.ascii(APD, `0r${get.slice(2, 6)} 000 c4.dmx.pwr 007e 0177 002e 002f 03c2 00b9 0000`);
+            return rig.last(APD).state;
+        };
+        rig.ascii(APD, "0t0002 sa c4.dmx.ls 00 00 00 00");
+        await tick(16_000);
+        // An off of ours with a long fade: its window holds the load busy, whatever the power says.
+        const p = set(APD, "state", "OFF", {state: "OFF", transition: 30});
+        await tick(16_000);
+        await p;
+        expect(await poll()).toBe("OFF");
+        rig.ascii(APD, "0t0003 sa c4.dmx.ls 00 00 00 00");
+        await tick(16_000);
+        expect(await poll()).toBe("ON");
+    });
+
     it("publishes tap, release, click count and hold gestures", () => {
         for (const f of ["c4.dmx.bp 01", "c4.dmx.sc 01", "c4.dmx.cc 01 02", "c4.dmx.hc 05", "c4.dmx.he 05", "c4.dmx.tc 01"]) rig.ascii(APD, `0t0001 sa ${f}`);
         expect(rig.actions(APD)).toEqual(["top_press", "top_release", "top_double", "bottom_hold", "bottom_hold_release"]);

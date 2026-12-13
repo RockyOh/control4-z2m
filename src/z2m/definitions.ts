@@ -27,6 +27,8 @@ import {
     KC_POSITIONS,
     type KcLayout,
     kcButtonNumber,
+    kcButtonSpan,
+    kcLedSlot,
     LED_MODE_NAMES,
     MANUFACTURER,
     MAX_TAP_WINDOW_MS,
@@ -765,8 +767,9 @@ function kcKeypadExposes(layout: KcLayout, extraButtons: string[] = []): Expose[
     const buttonNames = wires
         ? [...new Set(wires.map((w) => `button_${kcButtonNumber(w, layout)}`))]
         : Array.from({length: KC_POSITIONS}, (_, i) => `button_${i + 1}`);
-    // A button lights the LED slots of the positions it covers: from its own wire down to the
-    // next fitted button's, at most three (a triple-height button).
+    // A button gets the LED slots of the positions it covers: from its own wire down to the
+    // next fitted button's, at most three (a triple-height button). Its LED is the slot
+    // halfway down (kcLedSlot); the others are numbered by their place in the button.
     const leds: Expose[] = [];
     const add = (slot: number, label: string) =>
         leds.push(
@@ -775,10 +778,11 @@ function kcKeypadExposes(layout: KcLayout, extraButtons: string[] = []): Expose[
             ledMode(`led_${slot + 1}_mode`, `${label} mode`),
         );
     if (wires) {
-        wires.forEach((w, i) => {
+        wires.forEach((w) => {
             const n = kcButtonNumber(w, layout);
-            const span = Math.max(1, Math.min(3, (wires[i + 1] ?? KC_POSITIONS) - w));
-            for (let k = 0; k < span && w + k < KC_LED_SLOTS; k++) add(w + k, k === 0 ? `Button ${n} LED` : `Button ${n} LED ${k + 1} (slot ${w + k + 1})`);
+            const led = kcLedSlot(w, wires);
+            for (let k = 0; k < kcButtonSpan(w, wires) && w + k < KC_LED_SLOTS; k++)
+                add(w + k, w + k === led ? `Button ${n} LED` : `Button ${n} LED ${k + 1} (slot ${w + k + 1})`);
         });
     } else {
         for (let slot = 0; slot < KC_LED_SLOTS; slot++) add(slot, `LED ${slot + 1}`);

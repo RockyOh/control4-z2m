@@ -40,7 +40,7 @@ import {FadeHold, LoadControl, OFF_TRANSITION_KEY, ON_TRANSITION_KEY, TvParams} 
 import {autoRebootOptionOn, SETTINGS_READ_DELAY, SETTINGS_READ_KEY, sendReboot} from "./dm";
 import {DmxDevice} from "./dmx";
 import {LedKeys} from "./ledkeys";
-import {AmbientSensor, PowerSensor} from "./sensors";
+import {AmbientSensor, type PowerReading, PowerSensor} from "./sensors";
 
 /**
  * How long after a remote reboot its health read (the reset reason) is due. Its boot
@@ -625,6 +625,13 @@ export abstract class PaddleDevice extends Gen3Device {
  */
 const APD_FADE_SETTLE = 2_000;
 
+/**
+ * How long the load must have been quiet (no level report, no move of ours) before a
+ * polled power reading may correct its on/off state. The power fields lag the level:
+ * a load just switched off still draws current in the reading that follows.
+ */
+export const POWER_STATE_QUIET = 15_000;
+
 /** `c4.dmx.dim`: the dimming phase in use (01 forward, 02 reverse, 00 a relay), most likely. */
 const PHASES: Record<number, string> = {0x00: "none", 0x01: "forward", 0x02: "reverse"};
 
@@ -661,6 +668,8 @@ export class DimmerLoad {
     private readonly hold: FadeHold;
     readonly tv: TvParams;
     readonly load: LoadControl;
+    /** When the load last moved: its last level report, or a move of ours. */
+    private lastActivity = Number.NEGATIVE_INFINITY;
 
     constructor(private readonly dev: Gen3Device) {
         this.hold = new FadeHold(dev, APD_FADE_SETTLE, {
@@ -669,8 +678,14 @@ export class DimmerLoad {
         });
         this.tv = new TvParams(dev, APD120_TV_PARAMS);
         this.load = new LoadControl(dev, {
-            onMove: (s, level) => this.hold.begin(level, s),
-            onSent: (delivered) => void this.hold.sent(delivered),
+            onMove: (s, level) => {
+                this.lastActivity = dev.ctx.now();
+                this.hold.begin(level, s);
+            },
+            onSent: (delivered) => {
+                this.lastActivity = dev.ctx.now();
+                void this.hold.sent(delivered);
+            },
             // Its `rtl` time is this move's own length (tested on the APD120 2026-11-07).
             hardwareFade: "move",
             clampPct: (pct) => this.tv.clampPct(pct),
@@ -731,9 +746,26 @@ export class DimmerLoad {
     onLightState(fields: string[]): boolean {
         const pct = parseHex(fields[2]);
         if (pct === undefined) return false;
+        this.lastActivity = this.dev.ctx.now();
         const level = this.hold.report(pctToBrightness(pct));
         if (level !== undefined) this.applyLevel(level);
         return true;
+    }
+
+    /**
+     * A polled power reading that shows the load drawing current while it is shown off
+     * means the load is on. `c4.dmx.ls` can't be read, so a state saved before a restart
+     * (or a lost report) would otherwise stay wrong until the load next moves: a field
+     * report showed a KD120 off for 20 minutes while it drew 46 W. Only off -> on: no
+     * current is no proof of off (a failed lamp draws none either). Not while the load
+     * moves, and not soon after, while the power fields still lag the level.
+     */
+    onPolledPower(reading: PowerReading): void {
+        if (this.dev.state().state === "ON") return;
+        if (reading.current <= 0 || reading.power_apparent <= 0) return;
+        if (this.hold.busy() || this.dev.ctx.now() - this.lastActivity < POWER_STATE_QUIET) return;
+        this.dev.log.info(`Control4 ${this.dev.name}: its load draws ${reading.power} W (${reading.current} A) while shown off: shown on`);
+        this.dev.publish({state: "ON"});
     }
 
     private applyLevel(level: number): void {
@@ -771,6 +803,11 @@ export class Apd120 extends PaddleDevice {
     /** The FPD120 runs on this class, its reboot untested. */
     protected override readonly remoteReboot = !REBOOT_UNTESTED.has(this.model);
     readonly dimmer = new DimmerLoad(this);
+
+    constructor(...args: ConstructorParameters<typeof C4Device>) {
+        super(...args);
+        if (this.pwr) this.pwr.onPolled = (reading) => this.dimmer.onPolledPower(reading);
+    }
 
     get load(): LoadControl {
         return this.dimmer.load;
